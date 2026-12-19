@@ -382,6 +382,42 @@ test('英文接龙：空位和空的 Waitlist 区也保留', () => {
   assert.match(J.formatJielong(g), /\n1\. Alex\n2\.\n\nWaitlist:\n1\.$/);
 });
 
+test('用户的例子：没写点的 "6" 也是空位；--- 下面的空位是候补区', () => {
+  const text = [
+    '#接龙', '周六羽毛球 12/20 下午2-4点', '地点：社区中心 3号场', '场地费 AA', '',
+    '1. 阿明', '2. 小红 +1', '3. 大伟', '4. 阿芳 5. 阿杰', '6',
+    '---', '1. ', '2. ', '3. ', '',
+  ].join('\n');
+  const r = J.process(text);
+  assert.equal(r.groups.length, 1);
+  const g = r.groups[0];
+  assert.equal(g.limit, 6);
+  assert.deepEqual(g.trailer, []); // "6" 不再被当成附注，跑到最后
+  assert.equal(
+    J.formatJielong(g),
+    '#接龙\n周六羽毛球 12/20 下午2-4点\n地点：社区中心 3号场\n场地费 AA\n\n' +
+      '1. 阿明\n2. 小红+1\n3. 大伟\n4. 阿芳\n5. 阿杰\n6.\n\n候补：\n1.\n2.\n3.'
+  );
+});
+
+test('候补区里没写点的空位也认', () => {
+  const g = J.process('#接龙\n活动\n1. A\n2\n\n候补：\n1\n2').groups[0];
+  assert.match(J.formatJielong(g), /\n1\. A\n2\.\n\n候补：\n1\.\n2\.$/);
+});
+
+test('--- 下面全是没写点的空位，也接成候补区', () => {
+  const r = J.process('#接龙\n活动\n1. A\n2.\n---\n1\n2');
+  assert.equal(r.groups.length, 1);
+  assert.match(J.formatJielong(r.groups[0]), /\n\n候补：\n1\.\n2\.$/);
+});
+
+test('说明里单独一行的数字、或不接着编号的数字，不当空位', () => {
+  const v = J.parseVersion('周六羽毛球\n3\n\n1. A\n2. B\n1');
+  assert.ok(v.header.includes('3')); // 名单之前：说明
+  assert.ok(v.trailer.includes('1')); // 编号已到 2，"1" 不是接下去的编号：附注
+  assert.equal(v.limit, null);
+});
+
 test('带空位的结果再次粘贴，结果不变', () => {
   const opts = { helperUrl: 'https://example.github.io/jielong-helper/' };
   const first = J.formatJielong(J.process('#接龙\n活动\n1. A\n2.\n3.\n\n候补：\n1.').groups[0], opts);

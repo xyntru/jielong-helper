@@ -24,7 +24,7 @@
 
   // 版本号。发布新版本时用 `npm run bump <新版本>` 一次改齐所有位置
   // （这里、app.js、index.html 的 ?v=、package.json），测试会检查它们是否一致。
-  const VERSION = '0.5.1';
+  const VERSION = '0.5.2';
 
   // 编号后允许的分隔符。(?!\d) 用来排除日期、时间、小数，
   // 例如 "12.20"、"14:00"、"1.5小时" 不会被当成第 12 / 14 / 1 项。
@@ -69,6 +69,8 @@
   // 本工具自己加在结果末尾的署名行。再次粘贴结果时要忽略，否则会越积越多。
   const SIGNATURE_RE = /^(?:接龙助手|sign-up\s+list\s+helper)\s*[:：]/i;
   const SEPARATOR_LINE_RE = /^\s*(?:-{3,}|={3,}|—{2,})\s*$/;
+  // 没写点的空位编号："6"（整行只有 1~3 位数字）
+  const BARE_SLOT_RE = /^(\d{1,3})$/;
   // 接龙的开头标签。中文微信是 "#接龙"；英文界面和手写的英文接龙常见下面这些写法。
   const HEADER_TAG_RE = /^#\s*(接龙|group\s*notes?|jielong|sign[\s-]?ups?)/i;
   // 微信接龙里的示例行："例 张三"、英文 "e.g. Your name" / "Example: …"
@@ -190,7 +192,7 @@
   /** 这一段是不是"没有标题、直接从编号名单开始"。 */
   function isHeaderless(chunk) {
     const first = chunk.split('\n').map((l) => l.trim()).find(Boolean);
-    return Boolean(first) && ITEM_RE.test(first);
+    return Boolean(first) && (ITEM_RE.test(first) || BARE_SLOT_RE.test(first));
   }
 
   /**
@@ -283,6 +285,24 @@
         waitLabel = wm[1];
         line = wm[2].trim();
         if (!line) continue;
+      }
+
+      // 只有数字、没有点的空位（"6"）：接在名单编号后面时才算空位，
+      // 避免把说明里单独一行的数字误当成名额
+      const bare = line.match(BARE_SLOT_RE);
+      if (bare) {
+        const n = Number(bare[1]);
+        const max = section === 'wait' ? slots.waitMax : slots.mainMax;
+        if ((section === 'wait' || max > 0) && n > max) {
+          if (section === 'wait') {
+            slots.waitMax = n;
+            slots.waitEmpty = true;
+          } else {
+            slots.mainMax = n;
+            slots.mainEmpty = true;
+          }
+          continue;
+        }
       }
 
       if (ITEM_RE.test(line)) {
