@@ -14,7 +14,7 @@ test('解析标准微信接龙：标题、说明、名单', () => {
   assert.deepEqual(v.header, ['周六羽毛球', '地点：社区中心']);
   assert.deepEqual(v.items.map((i) => [i.num, i.name, i.note]), [
     [1, '阿明', ''],
-    [2, '小红', '+1'],
+    [2, '小红+1', ''],
   ]); // 例 行和空位 "3. " 被忽略
 });
 
@@ -41,8 +41,10 @@ test('一行挤了多项（有空格 / 无空格）都能拆开', () => {
   assert.deepEqual(b.items.map((i) => i.name), ['王五', '赵六']);
 });
 
-test('名字后直接跟 +1 也能分出备注', () => {
-  assert.deepEqual(J.parseEntry('小红+1'), { name: '小红', note: '+1' });
+test('"+N" 属于名字（是另一个人），后面的才是备注', () => {
+  assert.deepEqual(J.parseEntry('小红+1'), { name: '小红+1', note: '' });
+  assert.deepEqual(J.parseEntry('小红 +1'), { name: '小红+1', note: '' });
+  assert.deepEqual(J.parseEntry('小红+2 晚到'), { name: '小红+2', note: '晚到' });
   assert.deepEqual(J.parseEntry('小红（带朋友）'), { name: '小红', note: '（带朋友）' });
   assert.equal(J.parseEntry('   '), null);
 });
@@ -94,14 +96,21 @@ test('退出后又在更新的版本里报名，以报名为准', () => {
 });
 
 test('去重忽略大小写和备注差异', () => {
-  const r = J.process('#接龙\n活动\n1. Tom\n2. 张三\n3. tom\n4. 张三 +1');
+  const r = J.process('#接龙\n活动\n1. Tom\n2. 张三\n3. tom\n4. 张三 晚到');
   const g = r.groups[0];
   assert.deepEqual(names(g), ['Tom', '张三']);
   assert.equal(g.stats.dupes, 2);
 });
 
+test('"张三" 和 "张三+1" 是两个人，不会被去重', () => {
+  const r = J.process('#接龙\n活动\n1. 张三\n2. 张三+1\n3. 张三 +1');
+  const g = r.groups[0];
+  assert.deepEqual(names(g), ['张三', '张三+1']); // "张三+1" 和 "张三 +1" 是同一位朋友
+  assert.equal(g.stats.dupes, 1);
+});
+
 test('英文全名整体作名字，同名不同姓不会被误并', () => {
-  assert.deepEqual(J.parseEntry('Tom Lee +1'), { name: 'Tom Lee', note: '+1' });
+  assert.deepEqual(J.parseEntry('Tom Lee +1'), { name: 'Tom Lee+1', note: '' });
   assert.deepEqual(J.parseEntry('Tom 带朋友'), { name: 'Tom', note: '带朋友' });
   assert.deepEqual(J.parseEntry('Tom late'), { name: 'Tom', note: 'late' });
   const r = J.process('#接龙\n活动\n1. Tom Lee\n2. Tom Wang');
@@ -144,12 +153,12 @@ test('输出格式：标题、说明、名单、附注', () => {
     entries: [
       { name: '阿明', note: '', include: true },
       { name: '老周', note: '取消', include: false },
-      { name: '小红', note: '+1', include: true },
+      { name: '小红+1', note: '', include: true },
       { name: '  ', note: '', include: true },
     ],
     trailer: ['场地费 AA'],
   });
-  assert.equal(out, '#接龙\n周六羽毛球\n地点：社区中心\n\n1. 阿明\n2. 小红 +1\n\n场地费 AA');
+  assert.equal(out, '#接龙\n周六羽毛球\n地点：社区中心\n\n1. 阿明\n2. 小红+1\n\n场地费 AA');
 });
 
 // ---------- 候补 ----------
@@ -239,30 +248,35 @@ test('输出带候补区，沿用原来的候补标题', () => {
   );
 });
 
-// ---------- +N 占名额 ----------
+// ---------- 每行一人（"+1" 是帮朋友报的名） ----------
 
-test('+N 计入人数：+1 占 2 个名额，+2 占 3 个', () => {
-  assert.equal(J.headcount(''), 1);
-  assert.equal(J.headcount('+1'), 2);
-  assert.equal(J.headcount('+2 带同事'), 3);
-  assert.equal(J.headcount('带朋友'), 1); // 人数不确定，不猜
+test('每行算一个人："小红+1" 也只占一个名额', () => {
+  const r = J.process('#接龙\n活动 限3人\n1. A\n2. 小红\n3. 小红+1\n4. D');
+  const g = r.groups[0];
+  assert.deepEqual(mainNames(g), ['A', '小红', '小红+1']);
+  assert.deepEqual(waitNames(g), ['D']);
 });
 
-test('有上限时 +1 占名额，放不下的整条进候补，后面的人也不插队', () => {
-  // 限 4 人：A(1) + B+1(2) = 3，C+1 需要 2 个放不下 → 候补；D 只要 1 个，但排在 C 后面，也进候补
-  const r = J.process('#接龙\n活动 限4人\n1. A\n2. B +1\n3. C +1\n4. D');
-  const g = r.groups[0];
-  assert.deepEqual(mainNames(g), ['A', 'B']);
-  assert.deepEqual(waitNames(g), ['C', 'D']);
-  assert.equal(g.stats.heads, 6);
+test('用户的例子：5 行 + 限 6 人 → 候补第 1 位（莉莉）递补进主名单', () => {
+  const text = [
+    '#接龙', '周六羽毛球 12/20 下午2-4点', '地点：社区中心 3号场', '限 6 人，场地费 AA', '',
+    '1. 阿明', '2. 小红 +1', '3. 大伟', '4. 阿芳 5. 阿杰', '',
+    '候补：', '1. 莉莉', '2. Kevin Wu', '3. 阿萍', '',
+    '接龙助手：https://xyntru.github.io/jielong-helper/',
+  ].join('\n');
+  const g = J.process(text).groups[0];
+  assert.equal(g.limit, 6);
+  assert.deepEqual(mainNames(g), ['阿明', '小红+1', '大伟', '阿芳', '阿杰', '莉莉']);
+  assert.deepEqual(waitNames(g), ['Kevin Wu', '阿萍']);
+  const out = J.formatJielong(g, { helperUrl: 'https://xyntru.github.io/jielong-helper/' });
+  assert.match(out, /\n6\. 莉莉\n\n候补：\n1\. Kevin Wu\n2\. 阿萍\n\n接龙助手：/);
 });
 
-test('有人退出腾出名额后，带 +1 的候补能整体递补', () => {
-  const r = J.process('#接龙\n活动 限3人\n1. A\n2. B\n3. C 取消\n候补：\n1. D +1');
+test('候补里的 "某某+1" 递补时也只占一个名额', () => {
+  const r = J.process('#接龙\n活动 限3人\n1. A\n2. B\n3. C 取消\n候补：\n1. D+1\n2. E');
   const g = r.groups[0];
-  assert.deepEqual(mainNames(g), ['A', 'B']); // 只空出 1 个，D+1 要 2 个，还在候补
-  g.entries.find((e) => e.name === 'B').include = false;
-  assert.deepEqual(mainNames(g), ['A', 'D']); // 再空出 1 个，D+1 进主名单
+  assert.deepEqual(mainNames(g), ['A', 'B', 'D+1']);
+  assert.deepEqual(waitNames(g), ['E']);
 });
 
 // ---------- 英文关键词，输出跟随消息语言 ----------
@@ -273,7 +287,7 @@ test('识别英文接龙：#Group Note 标签、e.g. 示例行、Max 上限', ()
   assert.equal(v.lang, 'en');
   assert.equal(v.limit, 6);
   assert.deepEqual(v.header, ['Sat Badminton 2-4pm', 'Max 6 players']);
-  assert.deepEqual(v.items.map((i) => i.name), ['Alex', 'Mia']);
+  assert.deepEqual(v.items.map((i) => i.name), ['Alex', 'Mia+1']);
 });
 
 test('英文上限的各种写法', () => {
@@ -334,14 +348,14 @@ test('中英混合的多个接龙各自按自己的语言输出', () => {
 test('去掉名字里的候补标记：前缀、后缀、括号、英文', () => {
   const cases = {
     '候补小林': ['小林', ''],
-    '候补：小林 +1': ['小林', '+1'],
+    '候补：小林 +1': ['小林+1', ''],
     '小林候补': ['小林', ''],
     '小林(候补)': ['小林', ''],
-    '小林（候补） +1': ['小林', '+1'],
+    '小林（候补） 晚到': ['小林', '晚到'],
     '【替补】阿萍': ['阿萍', ''],
-    '小林 候补 +1': ['小林', '+1'],
+    '小林 候补 晚到': ['小林', '晚到'],
     'Kevin [waitlist]': ['Kevin', ''],
-    'Waitlist - Sam Lee +1': ['Sam Lee', '+1'],
+    'Waitlist - Sam Lee +1': ['Sam Lee+1', ''],
   };
   for (const [raw, [name, note]] of Object.entries(cases)) {
     const v = J.parseVersion('活动\n1. ' + raw);

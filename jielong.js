@@ -24,7 +24,7 @@
 
   // 版本号。发布新版本时用 `npm run bump <新版本>` 一次改齐所有位置
   // （这里、app.js、index.html 的 ?v=、package.json），测试会检查它们是否一致。
-  const VERSION = '0.4.1';
+  const VERSION = '0.5.0';
 
   // 编号后允许的分隔符。(?!\d) 用来排除日期、时间、小数，
   // 例如 "12.20"、"14:00"、"1.5小时" 不会被当成第 12 / 14 / 1 项。
@@ -99,17 +99,8 @@
   }
 
   /**
-   * 这一条占几个名额："小红 +1" 是本人加 1 位朋友，占 2 个；"Tom +2" 占 3 个。
-   * 只认 "+数字"，"带朋友" 这类说法人数不确定，不猜。
-   */
-  function headcount(note) {
-    const m = String(note || '').match(/\+\s*(\d{1,2})(?!\d)/);
-    return 1 + (m ? Number(m[1]) : 0);
-  }
-
-  /**
    * 去掉写在名单项里的候补标记。返回 { text, found }：
-   * "候补小林 +1" → { text: '小林 +1', found: true }。
+   * "候补小林" → { text: '小林', found: true }。
    */
   function stripWaitTag(text) {
     let found = false;
@@ -129,8 +120,19 @@
     return CJK_RE.test(String(text || '')) ? 'zh' : 'en';
   }
 
-  /** "张三 +1 带朋友" → { name: '张三', note: '+1 带朋友' }；"张三+1" 同理。 */
+  /** "张三 晚到" → { name: '张三', note: '晚到' }；"张三+1 晚到" → { name: '张三+1', note: '晚到' }。 */
   function parseEntry(text) {
+    const base = splitNameNote(text);
+    if (!base) return null;
+    // "小红+1"、"小红 +1"：小红帮一位不在群里的朋友报名。这是另一个人，单独占一个名额，
+    // 名字就叫 "小红+1"（"小红+2" 是她带的第二位）。所以 "+N" 属于名字、不是备注，
+    // 这样 "小红" 和 "小红+1" 不会在去重时被当成同一个人。
+    const guest = base.note.match(/^\+\s*(\d{1,2})(?!\d)\s*(.*)$/);
+    if (guest) return { name: base.name + '+' + guest[1], note: guest[2].trim() };
+    return base;
+  }
+
+  function splitNameNote(text) {
     const t = String(text).trim();
     if (!t) return null; // 空位（如 "3. "）
     // 英文全名（"Tom Lee"、"Mary Ann Smith"）整体作名字：否则 "Tom Lee" 和 "Tom Wang"
@@ -257,7 +259,7 @@
               trailer = [];
             }
             // 先去掉写在名字或备注里的候补标记，再拆名字和备注：
-            // "候补小林 +1" → 名字 "小林"、备注 "+1"，并放进候补
+            // "候补小林 晚到" → 名字 "小林"、备注 "晚到"，并放进候补
             const tagged = stripWaitTag(m[2]);
             const entry = parseEntry(tagged.text); // 只有标记、没有名字时为 null，跳过
             if (entry) {
@@ -493,29 +495,17 @@
     ];
     const limit = Number(result.limit) > 0 ? Math.floor(Number(result.limit)) : 0;
     const chosen = ordered.filter(active);
-    const sumHeads = (list) => list.reduce((n, e) => n + headcount(e.note), 0);
+    // 每一行就是一个人、占一个名额（"小红+1" 也是单独一行、单独一人）
     let main;
     let wait;
     if (limit) {
-      // 按名额（含 +N）依次填满主名单。某一条放不下时，它和它后面的人都进候补：
-      // 保证先来后到，不让后报名的单人越过前面带朋友的人。
-      main = [];
-      wait = [];
-      let used = 0;
-      for (const e of chosen) {
-        const h = headcount(e.note);
-        if (!wait.length && used + h <= limit) {
-          main.push(e);
-          used += h;
-        } else {
-          wait.push(e);
-        }
-      }
+      main = chosen.slice(0, limit);
+      wait = chosen.slice(limit);
     } else {
       main = chosen.filter((e) => !e.wait);
       wait = chosen.filter((e) => e.wait);
     }
-    return { ordered, main, wait, limit, mainHeads: sumHeads(main), waitHeads: sumHeads(wait) };
+    return { ordered, main, wait, limit, mainHeads: main.length, waitHeads: wait.length };
   }
 
   /** 生成可以直接发回群里的标准接龙文本。 */
@@ -575,7 +565,6 @@
     parseVersion,
     titleSimilarity,
     parseLimit,
-    headcount,
     detectLang,
     stripWaitTag,
     groupVersions,

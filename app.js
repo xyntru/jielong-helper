@@ -66,9 +66,9 @@
       desc: '活动说明',
       limit: '人数上限',
       limitHint:
-        '留空表示不限。"+1" 算 2 个名额。填了之后，超出的人自动排入候补；有人退出或取消勾选时，候补按顺序递补。',
-      spotsLimit: '名额 {used}/{limit}（含 +N）',
-      spotsNoLimit: '共 {heads} 人（含 +N）',
+        '留空表示不限。每行算一个人（"小红+1" 是小红帮朋友报的名，也算一个人）。填了之后，超出的人自动排入候补；有人退出或取消勾选时，候补按顺序递补。',
+      spotsLimit: '名额 {used}/{limit}',
+      spotsNoLimit: '共 {heads} 人',
       spotsWait: '，候补 {n} 条',
       listLabel: '报名名单',
       addPerson: '＋ 添加一人',
@@ -136,9 +136,9 @@
       desc: 'Description',
       limit: 'Spot limit',
       limitHint:
-        'Leave blank for no limit. "+1" takes 2 spots. With a limit, extra people go to the waitlist, and when someone drops out or is unticked, the waitlist moves up in order.',
-      spotsLimit: 'Spots {used}/{limit} (incl. +N)',
-      spotsNoLimit: '{heads} people (incl. +N)',
+        'Leave blank for no limit. Each line is one person ("Mia+1" is a friend Mia signed up, and counts as one person). With a limit, extra people go to the waitlist, and when someone drops out or is unticked, the waitlist moves up in order.',
+      spotsLimit: 'Spots {used}/{limit}',
+      spotsNoLimit: '{heads} people',
       spotsWait: ', {n} on waitlist',
       listLabel: 'Sign-up list',
       addPerson: '＋ Add a person',
@@ -183,10 +183,11 @@
       '限 6 人，场地费 AA',
       '',
       '1. 阿明',
-      '2. 小红 +1',
-      '3. 大伟',
-      '4. 阿芳',
-      '6. 老周',
+      '2. 小红',
+      '3. 小红+1',
+      '4. 大伟',
+      '5. 阿芳',
+      '7. 老周',
       '---',
       '#接龙',
       '周六羽毛球 12/20 下午2-4点',
@@ -194,8 +195,8 @@
       '限 6 人，场地费 AA',
       '',
       '1. 阿明',
-      '2. 小红 +1',
-      '3. 大伟',
+      '2. 小红',
+      '3. 小红+1',
       '4. 阿杰 5. 莉莉',
       '6. 老周 取消',
       '',
@@ -215,10 +216,11 @@
       'Max 6 players, split court fee',
       '',
       '1. Alex',
-      '2. Mia +1',
-      '3. David',
-      '4. Grace',
-      '6. Leo',
+      '2. Mia',
+      '3. Mia+1',
+      '4. David',
+      '5. Grace',
+      '7. Leo',
       '---',
       '#Group Note',
       'Sat Badminton Dec 20, 2-4pm',
@@ -226,8 +228,8 @@
       'Max 6 players, split court fee',
       '',
       '1. Alex',
-      '2. Mia +1',
-      '3. David',
+      '2. Mia',
+      '3. Mia+1',
       '4. Jack 5. Lily',
       '6. Leo out',
       '',
@@ -243,7 +245,7 @@
   };
 
   // 本文件的版本。与 jielong.js 的 VERSION、index.html 里的版本必须一致（npm run bump 会一起改）。
-  const APP_VERSION = '0.4.1';
+  const APP_VERSION = '0.5.0';
 
   /**
    * 三处版本：页面（index.html 写死）、app.js、jielong.js。
@@ -556,7 +558,7 @@
     });
     note.addEventListener('input', () => {
       e.note = note.value;
-      // 备注里的 "+1" 会改变占用的名额，可能引起递补，所以也要重算
+      // 备注改动（比如写了「取消」）后重算编号和预览
       refreshNumbers(g, gi);
     });
     del.addEventListener('click', () => {
