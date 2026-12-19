@@ -40,6 +40,10 @@
       step1: '① 粘贴接龙',
       inputHint:
         '在群里长按接龙消息复制，再点"从剪贴板粘贴"。同一个接龙的几个版本、或几个不同的接龙，都可以连续粘贴，每次粘贴会自动用 --- 隔开。中文、英文接龙都可以。',
+      inputHintManual:
+        '在群里长按接龙消息复制，再长按下面的输入框，选择"粘贴"。同一个接龙的几个版本、或几个不同的接龙，可以接着粘贴，会自动用 --- 隔开。中文、英文接龙都可以。',
+      pasteBlocked:
+        '这个浏览器不允许网页直接读取剪贴板（微信内置浏览器通常如此）。请长按上面的输入框，选择"粘贴"。',
       inputLabel: '接龙内容',
       paste: '从剪贴板粘贴',
       sample: '试试示例',
@@ -88,10 +92,8 @@
       badgeAddedFull: '已满，排入候补',
       badgeOverflow: '超出名额，排入候补',
       sep: '；',
-      msgNoClipboard: '这个浏览器不支持直接读取剪贴板，请长按输入框选择"粘贴"。',
       msgClipboardEmpty: '剪贴板是空的，请先在群里复制接龙消息。',
       msgPasted: '已粘贴，现在共有 {n} 段内容。',
-      msgClipboardDenied: '没能读取剪贴板（可能没有授权），请长按输入框手动粘贴。',
       msgError: '处理时出错了：{msg}',
       msgNoList: '没有识别到接龙名单。请确认内容里有"1. 名字"这样的编号行。',
       msgFound: '识别到 {n} 个接龙',
@@ -110,6 +112,10 @@
       step1: '① Paste the list',
       inputHint:
         'In the group, long-press the sign-up message and copy it, then tap "Paste from clipboard". You can paste several versions of the same list, or several different lists. Each paste is separated with ---. Chinese and English lists both work.',
+      inputHintManual:
+        'In the group, long-press the sign-up message and copy it, then long-press the text box below and choose Paste. You can paste several versions or several lists one after another. They are separated with --- automatically. Chinese and English lists both work.',
+      pasteBlocked:
+        'This browser doesn\'t let web pages read the clipboard (WeChat\'s built-in browser usually doesn\'t). Long-press the text box above and choose Paste.',
       inputLabel: 'Sign-up text',
       paste: 'Paste from clipboard',
       sample: 'Try a sample',
@@ -158,10 +164,8 @@
       badgeAddedFull: 'Full, added to waitlist',
       badgeOverflow: 'Over the limit, moved to waitlist',
       sep: '; ',
-      msgNoClipboard: 'This browser can\'t read the clipboard directly. Long-press the text box and choose Paste.',
       msgClipboardEmpty: 'The clipboard is empty. Copy the sign-up message in the group first.',
       msgPasted: 'Pasted. {n} section(s) so far.',
-      msgClipboardDenied: 'Couldn\'t read the clipboard (permission may be blocked). Long-press the text box to paste.',
       msgError: 'Something went wrong: {msg}',
       msgNoList: 'No sign-up list found. Check that the text has numbered lines like "1. Name".',
       msgFound: 'Found {n} list(s)',
@@ -245,7 +249,7 @@
   };
 
   // 本文件的版本。与 jielong.js 的 VERSION、index.html 里的版本必须一致（npm run bump 会一起改）。
-  const APP_VERSION = '0.5.4';
+  const APP_VERSION = '0.5.5';
 
   /**
    * 三处版本：页面（index.html 写死）、app.js、jielong.js。
@@ -310,6 +314,8 @@
       node.textContent = t(node.getAttribute('data-i18n'));
     });
     // 切换按钮用目标语言显示，并标注 lang，读屏软件会用对应语言朗读
+    const help = $('paste-help');
+    if (help && !help.hidden) help.textContent = t('pasteBlocked');
     langBtn.textContent = t('switchTo');
     langBtn.setAttribute('lang', t('switchToLang'));
     renderVersion();
@@ -347,10 +353,30 @@
     input.value = cur ? cur + '\n---\n' + text.trim() : text.trim();
   }
 
-  async function pasteFromClipboard() {
-    if (!navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
-      announce(t('msgNoClipboard'));
+  /** 浏览器是否提供读剪贴板的接口。微信内置浏览器、非 https 页面通常没有。 */
+  function canReadClipboard() {
+    return Boolean(window.isSecureContext && navigator.clipboard && typeof navigator.clipboard.readText === 'function');
+  }
+
+  /**
+   * 读不了剪贴板时：藏起按钮（点了也没用），提示改成"长按粘贴"，
+   * 并在按钮下方直接说明，把焦点放到输入框，用户长按就能粘贴。
+   */
+  function switchToManualPaste(showHelp) {
+    $('btn-paste').hidden = true;
+    $('input-hint').setAttribute('data-i18n', 'inputHintManual');
+    $('input-hint').textContent = t('inputHintManual');
+    if (showHelp) {
+      const help = $('paste-help');
+      help.textContent = t('pasteBlocked');
+      help.hidden = false;
       input.focus();
+    }
+  }
+
+  async function pasteFromClipboard() {
+    if (!canReadClipboard()) {
+      switchToManualPaste(true);
       return;
     }
     try {
@@ -362,10 +388,25 @@
       appendVersion(text);
       announce(t('msgPasted', { n: J.splitVersions(input.value).length }));
     } catch (err) {
+      // 用户拒绝了授权，或浏览器（如微信）直接不允许：以后都改用手动粘贴
       console.warn('[jielong] 读取剪贴板失败', err);
-      announce(t('msgClipboardDenied'));
-      input.focus();
+      switchToManualPaste(true);
     }
+  }
+
+  /**
+   * 手动粘贴（长按 → 粘贴、Ctrl/Cmd+V）也自动用 --- 隔开前后两段，和按钮的效果一样。
+   * 只在光标位于末尾、而且框里已有内容时接管；在中间编辑时保持浏览器默认行为。
+   */
+  function onManualPaste(event) {
+    const text = event.clipboardData && event.clipboardData.getData('text');
+    if (!text || !input.value.trim()) return; // 空框：让浏览器正常粘贴
+    const atEnd = input.selectionStart === input.value.length && input.selectionEnd === input.value.length;
+    if (!atEnd) return;
+    event.preventDefault();
+    appendVersion(text);
+    input.scrollTop = input.scrollHeight;
+    announce(t('msgPasted', { n: J.splitVersions(input.value).length }));
   }
 
   async function copyText(text) {
@@ -647,12 +688,15 @@
 
   langBtn.addEventListener('click', () => setLang(uiLang === 'zh' ? 'en' : 'zh'));
   $('btn-paste').addEventListener('click', pasteFromClipboard);
+  input.addEventListener('paste', onManualPaste);
+  if (!canReadClipboard()) switchToManualPaste(false); // 一开始就知道不行：直接显示手动粘贴的说明
   $('btn-sample').addEventListener('click', () => {
     input.value = SAMPLES[uiLang] || SAMPLES.zh;
     announce(t('msgSample'));
   });
   $('btn-clear').addEventListener('click', () => {
     input.value = '';
+    $('paste-help').hidden = true;
     groups = [];
     groupsEl.replaceChildren();
     resultSec.hidden = true;
