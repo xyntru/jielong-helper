@@ -24,7 +24,7 @@
 
   // 版本号。发布新版本时用 `npm run bump <新版本>` 一次改齐所有位置
   // （这里、app.js、index.html 的 ?v=、package.json），测试会检查它们是否一致。
-  const VERSION = '0.5.0';
+  const VERSION = '0.5.1';
 
   // 编号后允许的分隔符。(?!\d) 用来排除日期、时间、小数，
   // 例如 "12.20"、"14:00"、"1.5小时" 不会被当成第 12 / 14 / 1 项。
@@ -184,7 +184,43 @@
       cur.push(line);
     }
     flush();
-    return chunks;
+    return attachHeaderlessWaitlists(chunks);
+  }
+
+  /** 这一段是不是"没有标题、直接从编号名单开始"。 */
+  function isHeaderless(chunk) {
+    const first = chunk.split('\n').map((l) => l.trim()).find(Boolean);
+    return Boolean(first) && ITEM_RE.test(first);
+  }
+
+  /**
+   * 处理接龙里用 --- 隔开的候补区：
+   *   1. 阿明 … 5. 阿杰
+   *   ---
+   *   1. 莉莉 …
+   * --- 下面那段没有自己的标题，和上面是同一场活动（同一时间、地点），所以是上面的候补。
+   * 把它接回上一段，并在中间插入候补标题（按上一段的语言用 "候补：" 或 "Waitlist:"）。
+   *
+   * 例外：如果这段的名字大多和上一段重复，更像是只复制了名单部分的另一个版本，
+   * 就保持为独立版本，交给后面的版本合并逻辑处理。
+   */
+  function attachHeaderlessWaitlists(chunks) {
+    const out = [];
+    for (const chunk of chunks) {
+      const prev = out[out.length - 1];
+      if (prev !== undefined && isHeaderless(chunk)) {
+        const prevItems = parseVersion(prev).items;
+        const keys = (items) => new Set(items.map((i) => nameKey(i.name)));
+        const overlap = jaccard(keys(prevItems), keys(parseVersion(chunk).items));
+        if (prevItems.length && overlap < 0.5) {
+          const label = detectLang(prev) === 'zh' ? '候补：' : 'Waitlist:';
+          out[out.length - 1] = prev + '\n' + label + '\n' + chunk;
+          continue;
+        }
+      }
+      out.push(chunk);
+    }
+    return out;
   }
 
   /**
@@ -222,6 +258,9 @@
     let section = 'main';
     let waitLabel = '';
     let tag = '';
+    // 编号空位（"6." 后面没有名字）：组织者用它表示总名额，输出时要保留。
+    // 分主名单和候补分别记：出现过的最大编号、有没有空位。
+    const slots = { mainMax: 0, waitMax: 0, mainEmpty: false, waitEmpty: false };
 
     for (const raw of lines) {
       let line = raw.trim();
@@ -257,11 +296,19 @@
               header = header.concat(items.map((i) => i.raw), trailer);
               items = [];
               trailer = [];
+              slots.mainMax = 0; // 规则的编号不算名额
             }
             // 先去掉写在名字或备注里的候补标记，再拆名字和备注：
             // "候补小林 晚到" → 名字 "小林"、备注 "晚到"，并放进候补
             const tagged = stripWaitTag(m[2]);
-            const entry = parseEntry(tagged.text); // 只有标记、没有名字时为 null，跳过
+            const entry = parseEntry(tagged.text); // 空位，或只有标记没有名字时为 null
+            if (section === 'wait') {
+              slots.waitMax = Math.max(slots.waitMax, num);
+              if (!entry) slots.waitEmpty = true;
+            } else {
+              slots.mainMax = Math.max(slots.mainMax, num);
+              if (!entry) slots.mainEmpty = true;
+            }
             if (entry) {
               const wait = section === 'wait' || tagged.found;
               items.push({ num, raw: piece, wait, ...entry });
@@ -300,7 +347,12 @@
 
     return {
       title: header[0] || '', header, trailer, items, withdrawals,
-      waitLabel, tag, lang, limit: parseLimit(header),
+      waitLabel, tag, lang,
+      // 名额：说明里写明的（"限 6 人"）优先；没写时，有空位的话以最大编号为准（"6." → 6 人）
+      limit: parseLimit(header) || (slots.mainEmpty ? slots.mainMax : null),
+      // 输出时要补回的空位数（只有原消息里有空位才补）
+      mainSlots: slots.mainEmpty ? slots.mainMax : 0,
+      waitSlots: slots.waitEmpty ? slots.waitMax : 0,
     };
   }
 
@@ -463,6 +515,10 @@
       tag: latestOf('tag'),
       waitLabel: latestOf('waitLabel') || (lang === 'zh' ? '候补' : 'Waitlist'),
       limit: versions.map((v) => v.limit).filter((n) => n > 0).pop() || null,
+      // 原消息有空位（"6."）就在输出里补回到名额数；候补区原来有（哪怕是空的）就保留
+      showSlots: versions[last].mainSlots > 0,
+      waitSlots: versions[last].waitSlots,
+      hasWaitSection: versions.some((v) => Boolean(v.waitLabel)),
     };
     const arranged = arrange(result);
     result.stats = {
@@ -520,13 +576,19 @@
       const note = String(e.note || '').trim();
       return i + 1 + '. ' + String(e.name).trim() + (note ? ' ' + note : '');
     };
-    const { main, wait } = arrange(result);
+    const { main, wait, limit } = arrange(result);
     main.forEach((e, i) => out.push(line(e, i)));
-    if (wait.length) {
+    // 补回空位："6." 这样只有编号的行，告诉大家还剩几个名额
+    if (result.showSlots && limit) {
+      for (let n = main.length + 1; n <= limit; n++) out.push(n + '.');
+    }
+    // 候补区：有人在候补，或者原消息里本来就有候补区（哪怕是空的），都要输出
+    if (wait.length || result.hasWaitSection) {
       out.push('');
       const zh = (result.lang || 'zh') === 'zh';
       out.push((result.waitLabel || (zh ? '候补' : 'Waitlist')) + (zh ? '：' : ':'));
       wait.forEach((e, i) => out.push(line(e, i)));
+      for (let n = wait.length + 1; n <= (result.waitSlots || 0); n++) out.push(n + '.');
     }
     const trailer = (result.trailer || []).filter((l) => String(l).trim());
     if (trailer.length) {

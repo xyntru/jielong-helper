@@ -279,6 +279,115 @@ test('候补里的 "某某+1" 递补时也只占一个名额', () => {
   assert.deepEqual(waitNames(g), ['E']);
 });
 
+// ---------- 用 --- 隔开的候补区 ----------
+
+test('用户的例子：--- 下面没有标题的名单是上面活动的候补', () => {
+  const text = [
+    '#接龙', '周六羽毛球 12/20 下午2-4点', '地点：社区中心 3号场', '限 6 人，场地费 AA', '',
+    '1. 阿明', '2. 小红 +1', '3. 大伟', '4. 阿芳 5. 阿杰',
+    '---',
+    '1. 莉莉', '2. Kevin Wu', '3. 阿萍', '',
+  ].join('\n');
+  const r = J.process(text);
+  assert.equal(r.groups.length, 1); // 不再多出一个"未命名"接龙
+  const g = r.groups[0];
+  assert.equal(g.stats.versions, 1);
+  // 主名单 5 人、限 6 人 → 候补第 1 位莉莉递补
+  assert.deepEqual(mainNames(g), ['阿明', '小红+1', '大伟', '阿芳', '阿杰', '莉莉']);
+  assert.deepEqual(waitNames(g), ['Kevin Wu', '阿萍']);
+  assert.match(J.formatJielong(g), /\n6\. 莉莉\n\n候补：\n1\. Kevin Wu\n2\. 阿萍$/);
+});
+
+test('没有人数上限时，--- 下面的名单原样作为候补', () => {
+  const g = J.process('#接龙\n周六羽毛球\n1. A\n2. B\n---\n1. C\n2. D').groups[0];
+  assert.deepEqual(mainNames(g), ['A', 'B']);
+  assert.deepEqual(waitNames(g), ['C', 'D']);
+});
+
+test('英文接龙用 --- 隔开的候补，输出 Waitlist:', () => {
+  const g = J.process('#Group Note\nSat Badminton\n1. Alex\n2. Mia\n---\n1. Leo').groups[0];
+  assert.deepEqual(waitNames(g), ['Leo']);
+  assert.match(J.formatJielong(g), /\n\nWaitlist:\n1\. Leo$/);
+});
+
+test('--- 下面的名单大多和上面重复：是另一个版本，不当候补', () => {
+  const r = J.process('#接龙\n周六羽毛球\n1. A\n2. B\n3. C\n---\n1. A\n2. B\n3. D');
+  const g = r.groups[0];
+  assert.equal(r.groups.length, 1);
+  assert.equal(g.stats.versions, 2);
+  assert.deepEqual(waitNames(g), []);
+  assert.deepEqual(names(g), ['A', 'B', 'C', 'D']);
+});
+
+test('--- 下面是带标题的完整接龙（不同版本或不同活动），照旧分开处理', () => {
+  const r = J.process('#接龙\n周六羽毛球\n1. A\n---\n#接龙\n周日匹克球\n1. B');
+  assert.equal(r.groups.length, 2);
+  assert.ok(r.groups.every((g) => waitNames(g).length === 0));
+});
+
+// ---------- 编号空位表示名额，空的候补区也保留 ----------
+
+test('用户的例子：空着的 "6." 表示一共 6 个名额，输出时保留', () => {
+  const text = [
+    '#接龙', '周六羽毛球 12/20 下午2-4点', '地点：社区中心 3号场', '场地费 AA', '',
+    '1. 阿明', '2. 小红 +1', '3. 大伟', '4. 阿芳 5. 阿杰', '6.',
+  ].join('\n');
+  const g = J.process(text).groups[0];
+  assert.equal(g.limit, 6); // 说明里没写"限 6 人"，由空位推出来
+  assert.equal(
+    J.formatJielong(g),
+    '#接龙\n周六羽毛球 12/20 下午2-4点\n地点：社区中心 3号场\n场地费 AA\n\n1. 阿明\n2. 小红+1\n3. 大伟\n4. 阿芳\n5. 阿杰\n6.'
+  );
+});
+
+test('多个空位都保留，有人加入后空位相应减少', () => {
+  const g = J.process('#接龙\n活动\n1. A\n2.\n3.\n4.').groups[0];
+  assert.equal(g.limit, 4);
+  assert.match(J.formatJielong(g), /\n1\. A\n2\.\n3\.\n4\.$/);
+  g.entries.push({ name: 'B', note: '', status: 'added', include: true, wait: false });
+  assert.match(J.formatJielong(g), /\n1\. A\n2\. B\n3\.\n4\.$/);
+});
+
+test('说明里写明的上限优先于空位编号', () => {
+  const g = J.process('#接龙\n活动 限 3 人\n1. A\n2.\n3.\n4.\n5.').groups[0];
+  assert.equal(g.limit, 3);
+  assert.match(J.formatJielong(g), /\n1\. A\n2\.\n3\.$/);
+});
+
+test('原消息没有空位时，不额外补空位', () => {
+  const g = J.process('#接龙\n活动 限 4 人\n1. A\n2. B').groups[0];
+  assert.match(J.formatJielong(g), /\n1\. A\n2\. B$/);
+});
+
+test('空的候补区（只有"候补："）也保留', () => {
+  const g = J.process('#接龙\n活动\n1. A\n2. B\n3.\n\n候补：').groups[0];
+  assert.match(J.formatJielong(g), /\n1\. A\n2\. B\n3\.\n\n候补：$/);
+});
+
+test('候补区的空位也保留；有人递补后候补区仍按原来的空位数显示', () => {
+  const g = J.process('#接龙\n活动\n1. A\n2. B\n3.\n\n候补：\n1. C\n2.').groups[0];
+  assert.deepEqual(mainNames(g), ['A', 'B', 'C']); // 3 个名额，C 递补
+  assert.match(J.formatJielong(g), /\n1\. A\n2\. B\n3\. C\n\n候补：\n1\.\n2\.$/);
+});
+
+test('满员时多出来的人进候补，候补区空位接在后面', () => {
+  const g = J.process('#接龙\n活动\n1. A\n2.\n\n候补：\n1. C\n2.\n3.').groups[0];
+  g.entries.push({ name: 'B', note: '', status: 'added', include: true, wait: false });
+  // 2 个名额：A、C 在主名单；手动加的 B 排到候补
+  assert.match(J.formatJielong(g), /\n1\. A\n2\. C\n\n候补：\n1\. B\n2\.\n3\.$/);
+});
+
+test('英文接龙：空位和空的 Waitlist 区也保留', () => {
+  const g = J.process('#Group Note\nSat Badminton\n1. Alex\n2.\n\nWaitlist:\n1.').groups[0];
+  assert.match(J.formatJielong(g), /\n1\. Alex\n2\.\n\nWaitlist:\n1\.$/);
+});
+
+test('带空位的结果再次粘贴，结果不变', () => {
+  const opts = { helperUrl: 'https://example.github.io/jielong-helper/' };
+  const first = J.formatJielong(J.process('#接龙\n活动\n1. A\n2.\n3.\n\n候补：\n1.').groups[0], opts);
+  assert.equal(J.formatJielong(J.process(first).groups[0], opts), first);
+});
+
 // ---------- 英文关键词，输出跟随消息语言 ----------
 
 test('识别英文接龙：#Group Note 标签、e.g. 示例行、Max 上限', () => {

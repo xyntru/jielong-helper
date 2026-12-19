@@ -66,7 +66,7 @@
       desc: '活动说明',
       limit: '人数上限',
       limitHint:
-        '留空表示不限。每行算一个人（"小红+1" 是小红帮朋友报的名，也算一个人）。填了之后，超出的人自动排入候补；有人退出或取消勾选时，候补按顺序递补。',
+        '留空表示不限。说明里写的"限 6 人"、或名单里空着的编号（如"6."），都会自动填到这里。每行算一个人（"小红+1" 是小红帮朋友报的名，也算一个人）。填了之后，超出的人自动排入候补；有人退出或取消勾选时，候补按顺序递补。',
       spotsLimit: '名额 {used}/{limit}',
       spotsNoLimit: '共 {heads} 人',
       spotsWait: '，候补 {n} 条',
@@ -136,7 +136,7 @@
       desc: 'Description',
       limit: 'Spot limit',
       limitHint:
-        'Leave blank for no limit. Each line is one person ("Mia+1" is a friend Mia signed up, and counts as one person). With a limit, extra people go to the waitlist, and when someone drops out or is unticked, the waitlist moves up in order.',
+        'Leave blank for no limit. It\'s filled in automatically from "Max 6" in the description, or from empty numbered lines like "6.". Each line is one person ("Mia+1" is a friend Mia signed up, and counts as one person). With a limit, extra people go to the waitlist, and when someone drops out or is unticked, the waitlist moves up in order.',
       spotsLimit: 'Spots {used}/{limit}',
       spotsNoLimit: '{heads} people',
       spotsWait: ', {n} on waitlist',
@@ -245,7 +245,7 @@
   };
 
   // 本文件的版本。与 jielong.js 的 VERSION、index.html 里的版本必须一致（npm run bump 会一起改）。
-  const APP_VERSION = '0.5.0';
+  const APP_VERSION = '0.5.1';
 
   /**
    * 三处版本：页面（index.html 写死）、app.js、jielong.js。

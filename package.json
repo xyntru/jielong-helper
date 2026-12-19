@@ -1,6 +1,6 @@
 {
   "name": "jielong-helper",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Merge, de-duplicate and renumber messy WeChat group 接龙 sign-up lists, entirely in the browser.",
   "private": true,
   "license": "MIT",
