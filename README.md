@@ -45,6 +45,16 @@ python3 -m http.server 8000   # 本地预览：打开 http://localhost:8000
 
 > 测试数据请只用虚构的名字，不要把真实群成员的接龙提交进仓库。
 
+## 发布新版本
+
+```bash
+npm run bump -- 0.5.0   # 一次改齐 package.json、jielong.js、app.js、index.html 里的版本号
+npm test                # 包括版本号一致性检查
+git add . && git commit -m "…（v0.5.0）" && git push
+```
+
+页面底部会显示当前版本。如果浏览器缓存了旧脚本（新页面配旧脚本），页面顶部会提示刷新。
+
 ## 部署
 
 GitHub Pages：Settings → Pages → Source 选 *Deploy from a branch*，Branch 选 `main` / `(root)`。

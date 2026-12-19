@@ -50,6 +50,9 @@
         '黄色的"待确认"是在最新版本里消失的人：可能是被别人覆盖了，也可能是本人退出。默认保留，取消勾选就不会出现在结果里。复制出去的文字沿用原接龙的语言。',
       footer: '纯前端小工具，不收集、不保存任何内容。',
       source: '源代码',
+      version: '版本 {v}',
+      versionMismatch:
+        '页面已经更新，但浏览器还在用旧的脚本文件（页面 {page}，脚本 {app} / {core}），部分功能可能不正常。请刷新页面；在微信里点右上角 ⋯ → 刷新。',
       switchTo: 'English',
       switchToLang: 'en',
       groupTitle: '接龙 {n}：{title}',
@@ -117,6 +120,9 @@
         'Yellow "to confirm" rows are people missing from the latest version: someone may have overwritten them, or they dropped out. They are kept by default. Untick to leave them out. The copied text keeps the original list\'s language.',
       footer: 'A small in-browser tool. Nothing is collected or stored.',
       source: 'Source code',
+      version: 'Version {v}',
+      versionMismatch:
+        'This page has been updated, but your browser is still using old script files (page {page}, scripts {app} / {core}), so some features may not work. Please refresh. In WeChat, tap ⋯ at the top right → Refresh.',
       switchTo: '中文',
       switchToLang: 'zh-CN',
       groupTitle: 'List {n}: {title}',
@@ -236,6 +242,33 @@
     ].join('\n'),
   };
 
+  // 本文件的版本。与 jielong.js 的 VERSION、index.html 里的版本必须一致（npm run bump 会一起改）。
+  const APP_VERSION = '0.4.1';
+
+  /**
+   * 三处版本：页面（index.html 写死）、app.js、jielong.js。
+   * 不一致说明浏览器把新旧文件混着用了（缓存），这时在页面顶部提示刷新。
+   */
+  function versionInfo() {
+    const node = $('version');
+    const page = (node && node.getAttribute('data-page-version')) || '?';
+    const core = J.VERSION || '?'; // 很旧的 jielong.js 没有 VERSION
+    return { page, app: APP_VERSION, core, consistent: page === APP_VERSION && core === APP_VERSION };
+  }
+
+  function renderVersion() {
+    const v = versionInfo();
+    $('version').textContent = t('version', { v: 'v' + v.page });
+    const warn = $('version-warning');
+    if (v.consistent) {
+      warn.hidden = true;
+      return;
+    }
+    warn.textContent = t('versionMismatch', { page: v.page, app: v.app, core: v.core });
+    warn.hidden = false;
+    console.warn('[jielong] 版本不一致', v);
+  }
+
   const STORAGE_KEY = 'jielong-helper.lang';
 
   /** 界面默认中文；用户切换过的话，以记住的选择为准。 */
@@ -277,6 +310,7 @@
     // 切换按钮用目标语言显示，并标注 lang，读屏软件会用对应语言朗读
     langBtn.textContent = t('switchTo');
     langBtn.setAttribute('lang', t('switchToLang'));
+    renderVersion();
   }
 
   function setLang(lang) {

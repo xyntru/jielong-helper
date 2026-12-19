@@ -89,6 +89,10 @@
     }
     footer { color: var(--muted); font-size: 0.85rem; margin-top: 32px; }
     footer a { color: inherit; }
+    .version { font-variant-numeric: tabular-nums; }
+    .version-warning {
+      color: var(--warn-text); background: var(--warn-bg); border-radius: 8px; padding: 8px 12px; font-weight: 600;
+    }
   </style>
 </head>
 <body>
@@ -99,6 +103,9 @@
       <button id="btn-lang" type="button" class="lang-btn" lang="en">English</button>
     </header>
     <p class="lead" data-i18n="lead">把群里乱掉的接龙粘贴进来，自动合并、去重、重新编号，再一键复制回群里。所有内容只在这台设备上处理，不会上传。</p>
+
+    <!-- 页面和脚本版本不一致（浏览器缓存了旧文件）时由 app.js 显示 -->
+    <p id="version-warning" class="version-warning" role="alert" hidden></p>
 
     <section class="card" aria-labelledby="step1-title">
       <h2 id="step1-title" data-i18n="step1">① 粘贴接龙</h2>
@@ -127,12 +134,14 @@
 
     <footer>
       <p><span data-i18n="footer">纯前端小工具，不收集、不保存任何内容。</span> <a id="source-link" href="https://github.com/" hidden data-i18n="source">源代码</a></p>
+      <!-- 版本号直接写在页面里：即使脚本是缓存的旧版本，这里也能看到页面本身的版本 -->
+      <p id="version" class="version" data-page-version="0.4.1">v0.4.1</p>
     </footer>
   </main>
 
   <!-- ?v= 是缓存版本号：每次发布新版本时和 package.json 的 version 一起改，
        浏览器（尤其是微信内置浏览器）就会重新下载脚本，不会拿旧的 app.js 配新的页面。 -->
-  <script src="jielong.js?v=0.4.0"></script>
-  <script src="app.js?v=0.4.0"></script>
+  <script src="jielong.js?v=0.4.1"></script>
+  <script src="app.js?v=0.4.1"></script>
 </body>
 </html>
