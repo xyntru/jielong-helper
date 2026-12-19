@@ -24,7 +24,7 @@
 
   // 版本号。发布新版本时用 `npm run bump <新版本>` 一次改齐所有位置
   // （这里、app.js、index.html 的 ?v=、package.json），测试会检查它们是否一致。
-  const VERSION = '0.5.3';
+  const VERSION = '0.5.4';
 
   // 编号后允许的分隔符。(?!\d) 用来排除日期、时间、小数，
   // 例如 "12.20"、"14:00"、"1.5小时" 不会被当成第 12 / 14 / 1 项。
@@ -140,13 +140,47 @@
   function splitNameNote(text) {
     const t = String(text).trim();
     if (!t) return null; // 空位（如 "3. "）
-    // 英文全名（"Tom Lee"、"Mary Ann Smith"）整体作名字：否则 "Tom Lee" 和 "Tom Wang"
-    // 都会被截成 "Tom"，在去重时被误并成一个人。中文名之后的空格一般是备注的开始。
-    const latin = t.match(/^([A-Za-z][A-Za-z'’-]*(?:\s+[A-Z][A-Za-z'’-]*)+)(?=$|[\s+(（,，、])\s*(.*)$/);
-    if (latin) return { name: latin[1].replace(/\s+/g, ' '), note: latin[2].trim() };
+    // 英文名字可能有好几个词（"Tom Lee"、"jason z"、"kevin wu"）：要整体作名字，
+    // 否则 "Jason" 和 "jason z" 都会被截成 "jason"，在去重时被误并成一个人。
+    // 中文名之后的空格一般是备注的开始，不走这里。
+    const latin = splitLatinName(t);
+    if (latin) return latin;
     const m = t.match(/^([^\s+(（,，、]+)\s*(.*)$/);
     if (!m) return { name: t, note: '' }; // 例如以 "+" 开头的异常行：原样保留，交给人看
     return { name: m[1], note: m[2].trim() };
+  }
+
+  // 常见中文姓氏的拼音和粤语拼法。英文名后面跟着小写的这些词时（"jason zhang"、"amy chan"），
+  // 当作姓、属于名字；其他小写词（"Tom late"）当作备注。
+  // 去掉了和常见英文备注词撞车的几个（so、long、law、fan、yes 等）。
+  const SURNAMES = new Set((
+    'li wang zhang liu chen yang huang zhao wu zhou xu sun ma zhu hu guo he lin luo gao zheng liang xie ' +
+    'song tang han feng deng cao peng zeng xiao tian dong pan yuan cai jiang yu du ye cheng wei su lu ding ' +
+    'ren shen yao jin fu zhong cui tan lv lyu qian qiu dai xia kong bai mao shi fang kang pei ni qin ou gu ' +
+    'hou shao meng wan duan lei yin yan hao xiong jia mo zou xue lai bao shang qi zhan ' +
+    'chan wong lee ng cheung leung ho lau yip tsang kwok lam tam chow mak tse choi fung kwan chu yeung ' +
+    'poon siu yuen chiu lo tong hui ko au chung yau tsui kwong woo fok tsoi tsai lui hung'
+  ).split(' '));
+
+  /** 英文名字之后的词是否仍属于名字：大写开头、单个字母的缩写（"z"、"Z."），或常见中文姓氏拼音。 */
+  function isLatinNamePart(word) {
+    return /^[A-Z][A-Za-z'’-]*$/.test(word) || /^[A-Za-z]\.?$/.test(word) || SURNAMES.has(word.toLowerCase());
+  }
+
+  /**
+   * 拆英文名字：第一个词是英文单词，后面连续的"名字词"都并进名字，其余是备注。
+   * "+1"、括号、逗号之前的部分才参与判断（"Tom Lee+1" → 名字 "Tom Lee"，备注 "+1"）。
+   * 不是多词英文名时返回 null，交给通用规则。
+   */
+  function splitLatinName(t) {
+    const m = t.match(/^([^+(（,，、]*)(.*)$/);
+    const words = m[1].trim().split(/\s+/).filter(Boolean);
+    if (words.length < 2 || !/^[A-Za-z][A-Za-z'’-]*$/.test(words[0])) return null;
+    let k = 1;
+    while (k < words.length && isLatinNamePart(words[k])) k++;
+    if (k < 2) return null;
+    const note = (words.slice(k).join(' ') + ' ' + m[2]).trim();
+    return { name: words.slice(0, k).join(' '), note };
   }
 
   function splitItemPieces(line) {

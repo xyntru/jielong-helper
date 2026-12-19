@@ -109,6 +109,28 @@ test('"张三" 和 "张三+1" 是两个人，不会被去重', () => {
   assert.equal(g.stats.dupes, 1);
 });
 
+test('"Jason" 和 "jason z" 是两个人（小写的姓、单字母缩写也算名字）', () => {
+  assert.deepEqual(J.parseEntry('jason z'), { name: 'jason z', note: '' });
+  assert.deepEqual(J.parseEntry('Jason Z.'), { name: 'Jason Z.', note: '' });
+  assert.deepEqual(J.parseEntry('jason zhang'), { name: 'jason zhang', note: '' });
+  assert.deepEqual(J.parseEntry('amy chan +1 late'), { name: 'amy chan+1', note: 'late' });
+  const g = J.process('#Group Note\nGame\n1. Jason\n2. jason z\n3. jason zhang\n4. kevin wu').groups[0];
+  assert.deepEqual(names(g), ['Jason', 'jason z', 'jason zhang', 'kevin wu']);
+  assert.equal(g.stats.dupes, 0);
+});
+
+test('只是大小写不同的仍算同一人："jason z" 和 "Jason Z"', () => {
+  const g = J.process('#Group Note\nGame\n1. jason z\n2. Jason Z').groups[0];
+  assert.equal(g.entries.length, 1);
+  assert.equal(g.stats.dupes, 1);
+});
+
+test('英文名后面的普通小写词仍是备注', () => {
+  assert.deepEqual(J.parseEntry('Tom late'), { name: 'Tom', note: 'late' });
+  assert.deepEqual(J.parseEntry('Tom maybe'), { name: 'Tom', note: 'maybe' });
+  assert.deepEqual(J.parseEntry('Leo out'), { name: 'Leo', note: 'out' });
+});
+
 test('英文全名整体作名字，同名不同姓不会被误并', () => {
   assert.deepEqual(J.parseEntry('Tom Lee +1'), { name: 'Tom Lee+1', note: '' });
   assert.deepEqual(J.parseEntry('Tom 带朋友'), { name: 'Tom', note: '带朋友' });

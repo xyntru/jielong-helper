@@ -245,7 +245,7 @@
   };
 
   // 本文件的版本。与 jielong.js 的 VERSION、index.html 里的版本必须一致（npm run bump 会一起改）。
-  const APP_VERSION = '0.5.3';
+  const APP_VERSION = '0.5.4';
 
   /**
    * 三处版本：页面（index.html 写死）、app.js、jielong.js。
