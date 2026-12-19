@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="把微信群里乱掉的接龙合并、去重、重新编号，再一键复制回群里。所有内容只在本机处理。">
+  <title>接龙助手</title>
+  <link rel="icon" href="data:,">
+  <style>
+    /* 配色按 WCAG 2.2 AA 选取：正文与背景对比度均 ≥ 4.5:1；状态不只靠颜色，都配有文字。 */
+    :root {
+      --bg: #f6f7f9; --card: #ffffff; --text: #1b1f24; --muted: #4f5764;
+      --border: #c9ced6; --accent: #0b6b3a; --accent-text: #ffffff;
+      --warn-bg: #fff1c7; --warn-text: #5c3d00; --left-bg: #eceef1; --left-text: #47505d;
+      --focus: #1a56db; --danger: #a4161a;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #14171c; --card: #1d2229; --text: #e8eaee; --muted: #b3bac4;
+        --border: #424a56; --accent: #4cc98a; --accent-text: #0b1a12;
+        --warn-bg: #3d3214; --warn-text: #ffdf8f; --left-bg: #2a3038; --left-text: #c3c9d2;
+        --focus: #8ab4ff; --danger: #ff8a8a;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      font: 16px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+    }
+    main { max-width: 640px; margin: 0 auto; padding: 16px 16px 48px; }
+    h1 { font-size: 1.5rem; margin: 8px 0 4px; }
+    h2 { font-size: 1.15rem; margin: 0 0 8px; }
+    h3 { font-size: 1.05rem; margin: 0 0 4px; }
+    p { margin: 0 0 12px; }
+    .lead, .hint, .stats { color: var(--muted); }
+    .hint { font-size: 0.9rem; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 16px; margin: 16px 0;
+    }
+    label { display: block; font-weight: 600; margin: 12px 0 4px; }
+    textarea, input[type="text"] {
+      width: 100%; font: inherit; color: var(--text); background: var(--card);
+      border: 1px solid var(--border); border-radius: 8px; padding: 10px;
+    }
+    textarea { resize: vertical; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    button {
+      font: inherit; min-height: 44px; padding: 8px 16px; border-radius: 8px; cursor: pointer;
+      border: 1px solid var(--border); background: var(--card); color: var(--text);
+    }
+    button.primary {
+      background: var(--accent); color: var(--accent-text); border-color: var(--accent);
+      font-weight: 600; width: 100%; margin-top: 12px;
+    }
+    :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+    .status { min-height: 1.5em; font-weight: 600; }
+    .entries { list-style: none; padding: 0; margin: 8px 0; }
+    .entry {
+      display: grid; grid-template-columns: 44px 2.2em 1fr 1fr 44px; gap: 6px; align-items: center;
+      padding: 6px 0; border-bottom: 1px solid var(--border);
+    }
+    .entry input[type="checkbox"] { width: 24px; height: 24px; justify-self: center; accent-color: var(--accent); }
+    .entry .num { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .entry input[type="text"] { padding: 8px; min-height: 44px; }
+    .entry .badge {
+      grid-column: 3 / 5; font-size: 0.85rem; padding: 2px 8px; border-radius: 6px; justify-self: start;
+    }
+    .entry.is-missing { background: var(--warn-bg); }
+    .entry.is-missing .badge { color: var(--warn-text); font-weight: 600; }
+    .entry.is-left .badge, .entry.is-added .badge { color: var(--left-text); background: var(--left-bg); }
+    .entry.is-excluded input[type="text"] { text-decoration: line-through; color: var(--muted); }
+    .icon-btn { padding: 0; width: 44px; color: var(--danger); }
+    .preview {
+      white-space: pre-wrap; word-break: break-word; background: var(--bg);
+      border: 1px dashed var(--border); border-radius: 8px; padding: 12px; margin: 8px 0 0; font: inherit;
+    }
+    .visually-hidden {
+      position: absolute !important; width: 1px; height: 1px; overflow: hidden;
+      clip: rect(0 0 0 0); white-space: nowrap; margin: -1px; padding: 0; border: 0;
+    }
+    footer { color: var(--muted); font-size: 0.85rem; margin-top: 32px; }
+    footer a { color: inherit; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>接龙助手</h1>
+      <p class="lead">把群里乱掉的接龙粘贴进来，自动合并、去重、重新编号，再一键复制回群里。所有内容只在这台设备上处理，不会上传。</p>
+    </header>
+
+    <section class="card" aria-labelledby="step1-title">
+      <h2 id="step1-title">① 粘贴接龙</h2>
+      <p id="input-hint" class="hint">
+        在群里长按接龙消息复制，再点"从剪贴板粘贴"。同一个接龙的几个版本、或几个不同的接龙，都可以连续粘贴，每次粘贴会自动用 <code>---</code> 隔开。
+      </p>
+      <label for="input">接龙内容</label>
+      <textarea id="input" rows="10" spellcheck="false" autocomplete="off" aria-describedby="input-hint"></textarea>
+      <div class="row">
+        <button id="btn-paste" type="button">从剪贴板粘贴</button>
+        <button id="btn-sample" type="button">试试示例</button>
+        <button id="btn-clear" type="button">清空</button>
+      </div>
+      <button id="btn-merge" type="button" class="primary">② 合并整理</button>
+    </section>
+
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+
+    <section id="result" aria-labelledby="result-title" hidden>
+      <h2 id="result-title" tabindex="-1">③ 检查并复制</h2>
+      <p class="hint">
+        黄色的"待确认"是在最新版本里消失的人：可能是被别人覆盖了，也可能是本人退出。默认保留，取消勾选就不会出现在结果里。
+      </p>
+      <div id="groups"></div>
+    </section>
+
+    <footer>
+      <p>纯前端小工具，不收集、不保存任何内容。<a id="source-link" href="https://github.com/" hidden>源代码</a></p>
+    </footer>
+  </main>
+
+  <script src="jielong.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

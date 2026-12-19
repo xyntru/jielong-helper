@@ -1,0 +1,396 @@
+/*
+ * jielong.js — 接龙解析与合并的核心逻辑
+ *
+ * 设计原则：
+ * - 纯函数、无 DOM 依赖：页面（app.js）和 Node 单元测试共用同一份代码，
+ *   保证"测过的就是上线的"。
+ * - 以内容为准，不信原格式：原编号只用来切分和排序，输出时一律重新编号，
+ *   这样微信接龙的跳号、重号、格式错乱都不会传到结果里。
+ * - 宁可多留不可误删：新版本里"消失"的人默认保留并标为"待确认"，
+ *   只有出现明确退出信号（退出/取消/请假…）才默认移除，最终由组织者确认。
+ *
+ * UMD 包装：浏览器里挂到 window.Jielong，Node 里用 module.exports。
+ */
+(function (root, factory) {
+  'use strict';
+  const api = factory();
+  if (typeof module === 'object' && module.exports) {
+    module.exports = api;
+  } else {
+    root.Jielong = api;
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  // 编号后允许的分隔符。(?!\d) 用来排除日期、时间、小数，
+  // 例如 "12.20"、"14:00"、"1.5小时" 不会被当成第 12 / 14 / 1 项。
+  const SEP = '[.、)\\]:,，．）]';
+  const ITEM_RE = new RegExp('^(\\d{1,3})\\s*' + SEP + '(?!\\d)\\s*(.*)$');
+
+  // 一行里挤了多项（"3. 王五 4. 赵六"）时，按"空格 + 编号"拆开。
+  const SPLIT_SPACED_RE = new RegExp('\\s+(?=\\d{1,3}\\s*' + SEP + '(?!\\d))');
+
+  // 无空格粘连（"3.王五4.赵六"）只认 . 和 、 两种分隔符，降低误拆风险。
+  // 旧版 Safari（< 16.4）不支持后行断言：构造失败时退化为不拆，而不是让整个脚本报错。
+  const SPLIT_TIGHT_RE = (function () {
+    try {
+      return new RegExp('(?<=[^\\d\\s+])(?=\\d{1,3}[.、](?!\\d))');
+    } catch (err) {
+      return null;
+    }
+  })();
+
+  const WITHDRAW_WORDS = '(?:退出|退了|取消|不来|来不了|请假)';
+  const WITHDRAW_RE = new RegExp(WITHDRAW_WORDS);
+  // 单独一行的退出声明，如 "李四退出"、"@王五 请假"。名字用非贪婪匹配，最长 20 字。
+  const WITHDRAW_LINE_RE = new RegExp('^@?([^\\s@]{1,20}?)\\s*(?:已经|已)?' + WITHDRAW_WORDS);
+
+  const SEPARATOR_LINE_RE = /^\s*(?:-{3,}|={3,}|—{2,})\s*$/;
+  const HEADER_TAG_RE = /^#\s*接龙/;
+  const EXAMPLE_RE = /^例(?:[\s:：]|$)/; // 微信自带接龙里的"例 张三"示例行
+
+  function assertString(value, fnName) {
+    if (typeof value !== 'string') {
+      throw new TypeError(fnName + ': 参数必须是字符串，实际收到 ' + typeof value);
+    }
+  }
+
+  /** 统一全角/半角、空白、圈号编号等，后续正则只需处理一种写法。 */
+  function normalize(text) {
+    assertString(text, 'normalize');
+    return text
+      .replace(/\r\n?/g, '\n')
+      .replace(/[\u200B-\u200D\u2060\uFEFF]/g, '') // 零宽字符（复制微信消息时常带）
+      .replace(/[\u00A0\u3000\t]/g, ' ')
+      .replace(/[\uFF10-\uFF19]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xff10 + 48))
+      .replace(/＋/g, '+')
+      .replace(/[\u2460-\u2473]/g, (c) => c.charCodeAt(0) - 0x2460 + 1 + '. '); // ①..⑳
+  }
+
+  /** 去重用的键：忽略大小写、空格和常见连接符，"Tom"、"tom"、"张 三" 各自归一。 */
+  function nameKey(name) {
+    return String(name).toLowerCase().replace(/[\s·•.\-_]/g, '');
+  }
+
+  /** "张三 +1 带朋友" → { name: '张三', note: '+1 带朋友' }；"张三+1" 同理。 */
+  function parseEntry(text) {
+    const t = String(text).trim();
+    if (!t) return null; // 空位（如 "3. "）
+    // 英文全名（"Tom Lee"、"Mary Ann Smith"）整体作名字：否则 "Tom Lee" 和 "Tom Wang"
+    // 都会被截成 "Tom"，在去重时被误并成一个人。中文名之后的空格一般是备注的开始。
+    const latin = t.match(/^([A-Za-z][A-Za-z'’-]*(?:\s+[A-Z][A-Za-z'’-]*)+)(?=$|[\s+(（,，、])\s*(.*)$/);
+    if (latin) return { name: latin[1].replace(/\s+/g, ' '), note: latin[2].trim() };
+    const m = t.match(/^([^\s+(（,，、]+)\s*(.*)$/);
+    if (!m) return { name: t, note: '' }; // 例如以 "+" 开头的异常行：原样保留，交给人看
+    return { name: m[1], note: m[2].trim() };
+  }
+
+  function splitItemPieces(line) {
+    let pieces = line.split(SPLIT_SPACED_RE);
+    if (SPLIT_TIGHT_RE) {
+      pieces = pieces.flatMap((p) => p.split(SPLIT_TIGHT_RE));
+    }
+    return pieces.map((s) => s.trim()).filter(Boolean);
+  }
+
+  /**
+   * 判断一组编号行更像"活动规则"（"1、自带球拍，准时到"）而不是报名名单。
+   * 用于处理说明里自带编号、名单又从 1 开始的情况。名字通常很短，规则通常是句子。
+   */
+  function looksLikeRules(items) {
+    if (!items.length) return false;
+    const texts = items.map((i) => i.raw.replace(ITEM_RE, '$2'));
+    const avgLen = texts.reduce((sum, s) => sum + s.length, 0) / texts.length;
+    return avgLen >= 8 || texts.some((s) => /[，。；！？]/.test(s));
+  }
+
+  /**
+   * 把输入切成多个"版本"。切分点：--- 分隔线，或新的 "#接龙" 开头。
+   * 不按"编号重新从 1 开始"来切：那更可能是说明里的编号规则，交给 parseVersion 处理。
+   */
+  function splitVersions(text) {
+    const lines = normalize(text).split('\n');
+    const chunks = [];
+    let cur = [];
+    const flush = () => {
+      if (cur.some((l) => l.trim())) chunks.push(cur.join('\n'));
+      cur = [];
+    };
+    for (const line of lines) {
+      if (SEPARATOR_LINE_RE.test(line)) {
+        flush();
+        continue;
+      }
+      if (HEADER_TAG_RE.test(line.trim())) flush();
+      cur.push(line);
+    }
+    flush();
+    return chunks;
+  }
+
+  /**
+   * 解析一个版本，返回 { title, header, trailer, items, withdrawals }。
+   * header：名单前的说明行（第一行作标题）；trailer：名单后的附注行。
+   */
+  function parseVersion(text) {
+    assertString(text, 'parseVersion');
+    const lines = normalize(text).split('\n');
+    let header = [];
+    let trailer = [];
+    let items = [];
+    const withdrawals = [];
+
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (!line) continue;
+
+      if (HEADER_TAG_RE.test(line)) {
+        const rest = line.replace(HEADER_TAG_RE, '').trim(); // "#接龙 周六羽毛球" 同行写法
+        if (rest && !items.length) header.push(rest);
+        continue;
+      }
+      if (EXAMPLE_RE.test(line)) continue;
+
+      if (ITEM_RE.test(line)) {
+        for (const piece of splitItemPieces(line)) {
+          const m = piece.match(ITEM_RE);
+          if (m) {
+            const num = Number(m[1]);
+            // 编号重新从 1 开始：如果前面那一组更像规则，就把它们归回说明
+            if (num === 1 && items.length && looksLikeRules(items)) {
+              header = header.concat(items.map((i) => i.raw), trailer);
+              items = [];
+              trailer = [];
+            }
+            const entry = parseEntry(m[2]);
+            if (entry) items.push({ num, raw: piece, ...entry });
+          } else if (items.length) {
+            // 拆分后不带编号的碎片，接到上一项的备注里，避免丢信息
+            const last = items[items.length - 1];
+            last.note = (last.note ? last.note + ' ' : '') + piece;
+          }
+        }
+        continue;
+      }
+
+      (items.length ? trailer : header).push(line);
+    }
+
+    // 退出声明只从"名单后的附注"里找（或整段都没有名单时从全文找），
+    // 避免把说明里的"下雨取消"之类误当成有人退出。
+    const pool = items.length ? trailer : header;
+    const kept = [];
+    for (const l of pool) {
+      const w = l.match(WITHDRAW_LINE_RE);
+      if (w) withdrawals.push(w[1]);
+      else kept.push(l);
+    }
+    if (items.length) trailer = kept;
+    else header = kept;
+
+    for (const item of items) {
+      if (WITHDRAW_RE.test(item.note)) withdrawals.push(item.name);
+    }
+
+    return { title: header[0] || '', header, trailer, items, withdrawals };
+  }
+
+  function titleKey(t) {
+    return String(t)
+      .replace(/#?接龙/g, '')
+      .replace(/[\s\p{P}\p{S}]/gu, '')
+      .toLowerCase();
+  }
+
+  function bigrams(s) {
+    const set = new Set();
+    if (s.length < 2) {
+      if (s) set.add(s);
+      return set;
+    }
+    for (let i = 0; i < s.length - 1; i++) set.add(s.slice(i, i + 2));
+    return set;
+  }
+
+  function jaccard(a, b) {
+    if (!a.size || !b.size) return 0;
+    let inter = 0;
+    for (const x of a) if (b.has(x)) inter++;
+    return inter / (a.size + b.size - inter);
+  }
+
+  /** 标题相似度 0..1。一方包含另一方记为 1（"周六羽毛球" vs "周六羽毛球 已满"）。 */
+  function titleSimilarity(a, b) {
+    const ka = titleKey(a);
+    const kb = titleKey(b);
+    if (!ka || !kb) return 0;
+    if (ka === kb || ka.includes(kb) || kb.includes(ka)) return 1;
+    return jaccard(bigrams(ka), bigrams(kb));
+  }
+
+  /**
+   * 把版本按活动分组。主要看标题相似度；只有缺标题时才看名单重合度。
+   * 为什么不总用名单重合度：同一批球友周六、周日两场的名单高度重合，会被误并。
+   */
+  function groupVersions(versions, opts) {
+    const titleThreshold = (opts && opts.titleThreshold) || 0.5;
+    const nameThreshold = (opts && opts.nameThreshold) || 0.3;
+    const groups = [];
+    const orphanWithdrawals = [];
+    let skipped = 0;
+
+    for (const v of versions) {
+      if (!v.items.length) {
+        if (v.withdrawals.length) orphanWithdrawals.push(...v.withdrawals);
+        else skipped++;
+        continue;
+      }
+      const vKeys = new Set(v.items.map((i) => nameKey(i.name)));
+      let best = null;
+      let bestScore = 0;
+      for (const g of groups) {
+        const gTitles = g.versions.map((x) => x.title).filter(Boolean);
+        let score;
+        let threshold;
+        if (v.title && gTitles.length) {
+          score = Math.max(...gTitles.map((t) => titleSimilarity(v.title, t)));
+          threshold = titleThreshold;
+        } else {
+          score = jaccard(vKeys, g.keys);
+          threshold = nameThreshold;
+        }
+        if (score >= threshold && score > bestScore) {
+          best = g;
+          bestScore = score;
+        }
+      }
+      if (best) {
+        best.versions.push(v);
+        vKeys.forEach((k) => best.keys.add(k));
+      } else {
+        groups.push({ versions: [v], keys: vKeys });
+      }
+    }
+    return { groups, orphanWithdrawals, skipped };
+  }
+
+  /**
+   * 合并同一活动的多个版本（按粘贴顺序，最后一个视为最新）。
+   * 排序：按各版本中出现过的最小编号，同号按首次出现先后——尽量还原先来后到。
+   * 状态：ok（最新版本里有）、missing（最新版本里没有，待确认）、left（有退出信号）。
+   */
+  function mergeGroup(group, extraWithdrawals) {
+    const versions = group.versions;
+    const last = versions.length - 1;
+    const map = new Map();
+    let seq = 0;
+    let dupes = 0;
+
+    versions.forEach((v, vi) => {
+      const seenHere = new Set();
+      for (const it of v.items) {
+        const k = nameKey(it.name);
+        if (!k) continue;
+        if (seenHere.has(k)) {
+          if (vi === last) dupes++;
+          continue;
+        }
+        seenHere.add(k);
+        let e = map.get(k);
+        if (!e) {
+          e = { key: k, name: it.name, note: it.note, minNum: it.num, firstSeen: seq++, lastSeen: vi, withdrawnAt: -1 };
+          map.set(k, e);
+        } else {
+          if (it.note) e.note = it.note; // 备注以较新的非空版本为准
+          e.minNum = Math.min(e.minNum, it.num);
+          e.name = it.name; // 名字写法以较新版本为准
+          e.lastSeen = vi;
+        }
+      }
+      for (const w of v.withdrawals) {
+        const e = map.get(nameKey(w));
+        if (e) e.withdrawnAt = Math.max(e.withdrawnAt, vi);
+      }
+    });
+
+    // 单独粘贴的"某某退出"消息：不知道先后，按最新信息处理
+    for (const w of extraWithdrawals || []) {
+      const e = map.get(nameKey(w));
+      if (e) e.withdrawnAt = Infinity;
+    }
+
+    const entries = Array.from(map.values())
+      .sort((a, b) => a.minNum - b.minNum || a.firstSeen - b.firstSeen)
+      .map((e) => {
+        // 退出后又在更新的版本里重新报名，以报名为准
+        const left = e.withdrawnAt >= e.lastSeen;
+        const status = left ? 'left' : e.lastSeen === last ? 'ok' : 'missing';
+        return { name: e.name, note: e.note, status, include: status !== 'left' };
+      });
+
+    const withHeader = versions.filter((v) => v.header.length);
+    const latestHeader = withHeader.length ? withHeader[withHeader.length - 1].header : [];
+    const latestTrailer = versions[last].trailer;
+
+    return {
+      title: latestHeader[0] || '',
+      header: latestHeader.slice(),
+      trailer: latestTrailer.slice(),
+      entries,
+      stats: {
+        versions: versions.length,
+        total: entries.length,
+        missing: entries.filter((e) => e.status === 'missing').length,
+        left: entries.filter((e) => e.status === 'left').length,
+        dupes,
+      },
+    };
+  }
+
+  /** 生成可以直接发回群里的标准接龙文本。 */
+  function formatJielong(result) {
+    const out = ['#接龙'];
+    (result.header || []).forEach((l) => {
+      if (String(l).trim()) out.push(String(l).trim());
+    });
+    out.push('');
+    let n = 0;
+    for (const e of result.entries || []) {
+      const name = String(e.name || '').trim();
+      if (!e.include || !name) continue;
+      const note = String(e.note || '').trim();
+      out.push(++n + '. ' + name + (note ? ' ' + note : ''));
+    }
+    const trailer = (result.trailer || []).filter((l) => String(l).trim());
+    if (trailer.length) {
+      out.push('');
+      trailer.forEach((l) => out.push(String(l).trim()));
+    }
+    return out.join('\n');
+  }
+
+  /** 一站式入口：原始粘贴文本 → 按活动分组的合并结果。 */
+  function process(text) {
+    assertString(text, 'process');
+    const versions = splitVersions(text).map(parseVersion);
+    const { groups, orphanWithdrawals, skipped } = groupVersions(versions);
+    return {
+      groups: groups.map((g) => mergeGroup(g, orphanWithdrawals)),
+      versionCount: versions.length,
+      skipped,
+    };
+  }
+
+  return {
+    normalize,
+    nameKey,
+    parseEntry,
+    splitVersions,
+    parseVersion,
+    titleSimilarity,
+    groupVersions,
+    mergeGroup,
+    formatJielong,
+    process,
+  };
+});
