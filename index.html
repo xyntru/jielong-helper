@@ -130,7 +130,9 @@
     </footer>
   </main>
 
-  <script src="jielong.js"></script>
-  <script src="app.js"></script>
+  <!-- ?v= 是缓存版本号：每次发布新版本时和 package.json 的 version 一起改，
+       浏览器（尤其是微信内置浏览器）就会重新下载脚本，不会拿旧的 app.js 配新的页面。 -->
+  <script src="jielong.js?v=0.3.0"></script>
+  <script src="app.js?v=0.3.0"></script>
 </body>
 </html>
