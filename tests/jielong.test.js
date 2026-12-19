@@ -418,6 +418,43 @@ test('说明里单独一行的数字、或不接着编号的数字，不当空�
   assert.equal(v.limit, null);
 });
 
+// ---------- 编号后面用空格代替点 ----------
+
+test('用户的例子：混着 "2 小红 +1" 这种空格编号', () => {
+  const text = [
+    '#接龙', '周六羽毛球 12/20 下午2-4点', '地点：社区中心 3号场', '场地费 AA', '',
+    '1. 阿明', '2 小红 +1', '3. 大伟', '4. 阿芳 5. 阿杰', '6',
+    '---', '1. ', '2. ', '3.',
+  ].join('\n');
+  const g = J.process(text).groups[0];
+  assert.equal(g.limit, 6);
+  assert.deepEqual(g.trailer, []);
+  assert.equal(
+    J.formatJielong(g),
+    '#接龙\n周六羽毛球 12/20 下午2-4点\n地点：社区中心 3号场\n场地费 AA\n\n' +
+      '1. 阿明\n2. 小红+1\n3. 大伟\n4. 阿芳\n5. 阿杰\n6.\n\n候补：\n1.\n2.\n3.'
+  );
+});
+
+test('整个名单都用空格编号，主名单和候补都能认', () => {
+  const g = J.process('#接龙\n活动\n1 阿明\n2 小红\n3 大伟\n\n候补：\n1 莉莉\n2 Kevin Wu').groups[0];
+  assert.deepEqual(mainNames(g), ['阿明', '小红', '大伟']);
+  assert.deepEqual(waitNames(g), ['莉莉', 'Kevin Wu']);
+});
+
+test('英文名单用空格编号', () => {
+  const g = J.process('#Group Note\nSat Badminton\n1 Alex\n2 Mia Chen\n3 Leo').groups[0];
+  assert.deepEqual(names(g), ['Alex', 'Mia Chen', 'Leo']);
+});
+
+test('说明里的 "3 号场"、"1 小时"，和不接着编号的 "7 点前付款"，都不当名单项', () => {
+  const v = J.parseVersion('周六羽毛球\n3 号场\n1 小时\n\n1. 阿明\n2. 小红\n7 点前付款');
+  assert.deepEqual(v.items.map((i) => i.name), ['阿明', '小红']);
+  assert.ok(v.header.includes('3 号场'));
+  assert.ok(v.header.includes('1 小时')); // 下一行不是名单项，所以 "1 小时" 不是名单开头
+  assert.ok(v.trailer.includes('7 点前付款'));
+});
+
 test('带空位的结果再次粘贴，结果不变', () => {
   const opts = { helperUrl: 'https://example.github.io/jielong-helper/' };
   const first = J.formatJielong(J.process('#接龙\n活动\n1. A\n2.\n3.\n\n候补：\n1.').groups[0], opts);

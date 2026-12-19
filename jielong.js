@@ -24,7 +24,7 @@
 
   // 版本号。发布新版本时用 `npm run bump <新版本>` 一次改齐所有位置
   // （这里、app.js、index.html 的 ?v=、package.json），测试会检查它们是否一致。
-  const VERSION = '0.5.2';
+  const VERSION = '0.5.3';
 
   // 编号后允许的分隔符。(?!\d) 用来排除日期、时间、小数，
   // 例如 "12.20"、"14:00"、"1.5小时" 不会被当成第 12 / 14 / 1 项。
@@ -71,6 +71,9 @@
   const SEPARATOR_LINE_RE = /^\s*(?:-{3,}|={3,}|—{2,})\s*$/;
   // 没写点的空位编号："6"（整行只有 1~3 位数字）
   const BARE_SLOT_RE = /^(\d{1,3})$/;
+  // 编号后面用空格代替点："2 小红 +1"。这种写法和普通文字（"3 号场"、"2 hours"）分不开，
+  // 所以只在它接着名单的编号时才算名单项，见 parseVersion。
+  const SPACE_ITEM_RE = /^(\d{1,3})\s+(\S.*)$/;
   // 接龙的开头标签。中文微信是 "#接龙"；英文界面和手写的英文接龙常见下面这些写法。
   const HEADER_TAG_RE = /^#\s*(接龙|group\s*notes?|jielong|sign[\s-]?ups?)/i;
   // 微信接龙里的示例行："例 张三"、英文 "e.g. Your name" / "Example: …"
@@ -264,8 +267,15 @@
     // 分主名单和候补分别记：出现过的最大编号、有没有空位。
     const slots = { mainMax: 0, waitMax: 0, mainEmpty: false, waitEmpty: false };
 
-    for (const raw of lines) {
-      let line = raw.trim();
+    // 紧接着的下一行是不是第 2 项（"2. …"、"2 …" 或空位 "2"）。
+    // 用于判断 "1 阿明" 是否是名单的开头：名单是连续的，中间隔了空行或不是 2，就当普通文字。
+    const nextIsItem = (idx) => {
+      const l = (lines[idx + 1] || '').trim();
+      return /^2(?:\s*[.、)\]:,，．）](?!\d)|\s+\S|$)/.test(l);
+    };
+
+    for (let li = 0; li < lines.length; li++) {
+      let line = lines[li].trim();
       if (!line) continue;
 
       const tm = line.match(HEADER_TAG_RE);
@@ -285,6 +295,16 @@
         waitLabel = wm[1];
         line = wm[2].trim();
         if (!line) continue;
+      }
+
+      // 编号后面用空格代替点（"2 小红 +1"）：只有接着名单编号时才算名单项——
+      // 前面已经编到 1 才认 "2 …"；名单从 "1 …" 开始时，下一行也得是名单项。
+      // 这样说明里的 "3 号场"、名单后的 "7 点前付款" 不会被误当成报名。
+      const sp = !ITEM_RE.test(line) && line.match(SPACE_ITEM_RE);
+      if (sp) {
+        const n = Number(sp[1]);
+        const max = section === 'wait' ? slots.waitMax : slots.mainMax;
+        if (max > 0 ? n === max + 1 : n === 1 && nextIsItem(li)) line = n + '. ' + sp[2];
       }
 
       // 只有数字、没有点的空位（"6"）：接在名单编号后面时才算空位，
