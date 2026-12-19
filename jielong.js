@@ -57,7 +57,13 @@
   // 候补区的标题行："候补："、"替补名单"、"Waitlist:"、"Reserves"，后面可以直接跟名单（"候补：1. 小林"）
   const WAIT_HEADER_RE =
     /^(候补|替补|排队|备选|等位|waiting\s*list|wait\s*list|waitlist|reserves?|backups?|stand-?by)\s*(?:名单|列表|list)?\s*[:：]?\s*(.*)$/i;
-  const WAIT_NOTE_RE = /候补|替补|\bwait\s*list(?:ed)?\b|\breserve\b|\bstand-?by\b/i;
+  // 写在名字或备注里的候补标记："候补小林"、"小林(候补)"、"Kevin [waitlist]"、"替补-阿萍"。
+  // 连同周围的括号、冒号、连字符一起去掉，只留下名字，并把这个人放进候补。
+  // 不包括英文 "reserve"：备注里的 "will reserve court" 不是候补的意思（"Reserves:" 标题行仍然认）。
+  const WAIT_TAG_RE =
+    /[\s(（[【]*(?:候补|替补|waiting\s*list|wait\s*list(?:ed)?|waitlist(?:ed)?|stand-?by)[\s)）\]】:：\-—]*/gi;
+  // 本工具自己加在结果末尾的署名行。再次粘贴结果时要忽略，否则会越积越多。
+  const SIGNATURE_RE = /^(?:接龙助手|sign-up\s+list\s+helper)\s*[:：]/i;
   const SEPARATOR_LINE_RE = /^\s*(?:-{3,}|={3,}|—{2,})\s*$/;
   // 接龙的开头标签。中文微信是 "#接龙"；英文界面和手写的英文接龙常见下面这些写法。
   const HEADER_TAG_RE = /^#\s*(接龙|group\s*notes?|jielong|sign[\s-]?ups?)/i;
@@ -95,6 +101,23 @@
   function headcount(note) {
     const m = String(note || '').match(/\+\s*(\d{1,2})(?!\d)/);
     return 1 + (m ? Number(m[1]) : 0);
+  }
+
+  /**
+   * 去掉写在名单项里的候补标记。返回 { text, found }：
+   * "候补小林 +1" → { text: '小林 +1', found: true }。
+   */
+  function stripWaitTag(text) {
+    let found = false;
+    const out = String(text)
+      .replace(WAIT_TAG_RE, (m) => {
+        found = true;
+        // 标记夹在两段文字中间时（"小林 候补 +1"）留一个空格，避免名字和备注粘在一起
+        return /^\s|\s$/.test(m) ? ' ' : '';
+      })
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+    return { text: out, found };
   }
 
   /** 文本里有没有中文字符：用来判断这条接龙用的是哪种语言。 */
@@ -206,6 +229,7 @@
         continue;
       }
       if (EXAMPLE_RE.test(line)) continue;
+      if (SIGNATURE_RE.test(line)) continue; // 本工具上次加的署名行
 
       // 候补区标题。只有后面为空或紧跟名单时才算，避免把"候补规则：…"这类说明当成分区。
       const wm = line.match(WAIT_HEADER_RE);
@@ -228,9 +252,12 @@
               items = [];
               trailer = [];
             }
-            const entry = parseEntry(m[2]);
+            // 先去掉写在名字或备注里的候补标记，再拆名字和备注：
+            // "候补小林 +1" → 名字 "小林"、备注 "+1"，并放进候补
+            const tagged = stripWaitTag(m[2]);
+            const entry = parseEntry(tagged.text); // 只有标记、没有名字时为 null，跳过
             if (entry) {
-              const wait = section === 'wait' || WAIT_NOTE_RE.test(entry.note);
+              const wait = section === 'wait' || tagged.found;
               items.push({ num, raw: piece, wait, ...entry });
             }
           } else if (items.length) {
@@ -488,7 +515,7 @@
   }
 
   /** 生成可以直接发回群里的标准接龙文本。 */
-  function formatJielong(result) {
+  function formatJielong(result, options) {
     // 默认 "#接龙"：中文微信会把它识别成可以点"接龙"的消息
     const out = [result.tag || '#接龙'];
     (result.header || []).forEach((l) => {
@@ -511,6 +538,14 @@
     if (trailer.length) {
       out.push('');
       trailer.forEach((l) => out.push(String(l).trim()));
+    }
+    // 署名行：让群友知道这份名单是用什么整理的，也方便他们打开同一个工具。
+    // 跟随消息语言；再次粘贴时由 SIGNATURE_RE 识别并丢弃，不会重复累积。
+    const url = options && options.helperUrl ? String(options.helperUrl).trim() : '';
+    if (url) {
+      const zh = (result.lang || 'zh') === 'zh';
+      out.push('');
+      out.push((zh ? '接龙助手：' : 'Sign-up List Helper: ') + url);
     }
     return out.join('\n');
   }
@@ -537,6 +572,7 @@
     parseLimit,
     headcount,
     detectLang,
+    stripWaitTag,
     groupVersions,
     mergeGroup,
     arrange,

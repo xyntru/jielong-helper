@@ -2,7 +2,7 @@
  * app.js — 页面交互。核心逻辑都在 jielong.js，这里只负责读写界面。
  *
  * 两种语言是分开的：
- * - 页面语言（本文件的 I18N）：按钮、提示等界面文字，由右上角切换，默认跟随浏览器语言。
+ * - 页面语言（本文件的 I18N）：按钮、提示等界面文字，由右上角切换，默认中文，记住上次的选择。
  * - 输出语言（jielong.js）：复制回群里的文字跟着原消息走，与页面语言无关。
  *
  * 安全：所有来自粘贴内容的文字都用 textContent / value 写入，从不拼接 innerHTML，
@@ -238,16 +238,23 @@
 
   const STORAGE_KEY = 'jielong-helper.lang';
 
+  /** 界面默认中文；用户切换过的话，以记住的选择为准。 */
   function initialLang() {
     try {
       const saved = window.localStorage.getItem(STORAGE_KEY);
       if (saved === 'zh' || saved === 'en') return saved;
     } catch (err) {
-      // 隐私模式等情况下 localStorage 不可用：忽略，按浏览器语言来
+      // 隐私模式等情况下 localStorage 不可用：忽略，用默认中文
     }
-    const nav = (navigator.languages && navigator.languages[0]) || navigator.language || 'zh';
-    return /^zh/i.test(nav) ? 'zh' : 'en';
+    return 'zh';
   }
+
+  // 本页面的地址，加在复制结果的末尾（"接龙助手：…"）。
+  // 去掉 index.html、查询参数和 #，得到干净的链接；本地文件打开时没有可分享的地址，就不加。
+  const HELPER_URL = /^https?:$/.test(location.protocol)
+    ? location.origin + location.pathname.replace(/index\.html$/, '')
+    : '';
+  const formatOpts = { helperUrl: HELPER_URL };
 
   let uiLang = initialLang();
 
@@ -465,7 +472,7 @@
 
     const copyBtn = el('button', { type: 'button', className: 'primary' }, t('copy'));
     copyBtn.addEventListener('click', async () => {
-      const ok = await copyText(J.formatJielong(g));
+      const ok = await copyText(J.formatJielong(g, formatOpts));
       announce(ok ? t('msgCopied') : t('msgCopyFailed'));
     });
     card.append(copyBtn);
@@ -587,7 +594,7 @@
 
   function updatePreview(g, gi) {
     const pre = document.getElementById('g' + gi + '-preview');
-    if (pre) pre.textContent = J.formatJielong(g);
+    if (pre) pre.textContent = J.formatJielong(g, formatOpts);
   }
 
   // GitHub Pages 上自动把"源代码"链接指向仓库

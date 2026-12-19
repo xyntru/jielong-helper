@@ -329,6 +329,74 @@ test('中英混合的多个接龙各自按自己的语言输出', () => {
   assert.ok(J.formatJielong(en).startsWith('#Group Note\nSunday Pickleball'));
 });
 
+// ---------- 名字里的候补标记 ----------
+
+test('去掉名字里的候补标记：前缀、后缀、括号、英文', () => {
+  const cases = {
+    '候补小林': ['小林', ''],
+    '候补：小林 +1': ['小林', '+1'],
+    '小林候补': ['小林', ''],
+    '小林(候补)': ['小林', ''],
+    '小林（候补） +1': ['小林', '+1'],
+    '【替补】阿萍': ['阿萍', ''],
+    '小林 候补 +1': ['小林', '+1'],
+    'Kevin [waitlist]': ['Kevin', ''],
+    'Waitlist - Sam Lee +1': ['Sam Lee', '+1'],
+  };
+  for (const [raw, [name, note]] of Object.entries(cases)) {
+    const v = J.parseVersion('活动\n1. ' + raw);
+    assert.equal(v.items.length, 1, raw);
+    assert.equal(v.items[0].name, name, raw);
+    assert.equal(v.items[0].note, note, raw);
+    assert.equal(v.items[0].wait, true, raw);
+  }
+});
+
+test('带候补标记的人进候补，不占主名单', () => {
+  const r = J.process('#接龙\n周六羽毛球\n1. 阿明\n2. 小红\n3. 候补小林\n4. 阿萍(候补)');
+  const g = r.groups[0];
+  assert.deepEqual(mainNames(g), ['阿明', '小红']);
+  assert.deepEqual(waitNames(g), ['小林', '阿萍']);
+  assert.match(J.formatJielong(g), /候补：\n1\. 小林\n2\. 阿萍$/);
+});
+
+test('同一个人前一版写 "候补小林"、后一版写 "小林"，视为同一人', () => {
+  const r = J.process('#接龙\n活动\n1. 阿明\n2. 候补小林\n---\n#接龙\n活动\n1. 阿明\n2. 小林');
+  const g = r.groups[0];
+  assert.deepEqual(g.entries.map((e) => e.name), ['阿明', '小林']);
+  assert.equal(g.entries[1].wait, false); // 最新版本里已经在主名单
+});
+
+test('只有"候补"两个字、没有名字的空位被跳过', () => {
+  const v = J.parseVersion('活动\n1. 阿明\n2. 候补');
+  assert.deepEqual(v.items.map((i) => i.name), ['阿明']);
+});
+
+test('英文备注里的 reserve 不是候补标记', () => {
+  const v = J.parseVersion('Game\n1. Alex will reserve court');
+  assert.equal(v.items[0].wait, false);
+  assert.equal(v.items[0].note, 'will reserve court');
+});
+
+// ---------- 署名行 ----------
+
+test('结果末尾加"接龙助手：网址"，跟随消息语言', () => {
+  const opts = { helperUrl: 'https://example.github.io/jielong-helper/' };
+  const zh = J.process('#接龙\n周六羽毛球\n1. 阿明').groups[0];
+  assert.ok(J.formatJielong(zh, opts).endsWith('\n\n接龙助手：https://example.github.io/jielong-helper/'));
+  const en = J.process('#Group Note\nSat Badminton\n1. Alex').groups[0];
+  assert.ok(J.formatJielong(en, opts).endsWith('\n\nSign-up List Helper: https://example.github.io/jielong-helper/'));
+  assert.ok(!J.formatJielong(zh).includes('接龙助手')); // 没给网址就不加
+});
+
+test('再次粘贴带署名行的结果：署名行被忽略，不会重复累积', () => {
+  const opts = { helperUrl: 'https://example.github.io/jielong-helper/' };
+  const first = J.formatJielong(J.process('#接龙\n周六羽毛球\n1. 阿明\n\n场地费 AA').groups[0], opts);
+  const again = J.formatJielong(J.process(first).groups[0], opts);
+  assert.equal(again, first);
+  assert.equal((again.match(/接龙助手：/g) || []).length, 1);
+});
+
 test('没有名单的输入返回空分组', () => {
   const r = J.process('今天天气不错');
   assert.equal(r.groups.length, 0);
