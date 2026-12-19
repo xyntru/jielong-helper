@@ -1,72 +1,302 @@
 /*
  * app.js — 页面交互。核心逻辑都在 jielong.js，这里只负责读写界面。
  *
+ * 两种语言是分开的：
+ * - 页面语言（本文件的 I18N）：按钮、提示等界面文字，由右上角切换，默认跟随浏览器语言。
+ * - 输出语言（jielong.js）：复制回群里的文字跟着原消息走，与页面语言无关。
+ *
  * 安全：所有来自粘贴内容的文字都用 textContent / value 写入，从不拼接 innerHTML，
  * 避免有人在接龙里塞 HTML 或脚本。
- * 隐私：不使用 localStorage，也不发任何网络请求；关掉页面内容就没了。
+ * 隐私：接龙内容不存储、不发送任何网络请求，关掉页面就没了；
+ * 只用 localStorage 记住界面语言这一项偏好（读写失败时静默忽略）。
  */
 (function () {
   'use strict';
 
+  const $ = (id) => document.getElementById(id);
+
   if (!window.Jielong) {
     // jielong.js 没加载成功（文件缺失或浏览器太旧）时给出明确提示，而不是静默失败
-    document.getElementById('status').textContent = '页面没有加载完整，请刷新重试。';
+    $('status').textContent = '页面没有加载完整，请刷新重试。 / The page did not load completely. Please refresh.';
     console.error('[jielong] jielong.js 未加载');
     return;
   }
 
   const J = window.Jielong;
-  const $ = (id) => document.getElementById(id);
   const input = $('input');
   const statusEl = $('status');
   const resultSec = $('result');
   const resultTitle = $('result-title');
   const groupsEl = $('groups');
+  const langBtn = $('btn-lang');
 
-  /** 当前合并结果：[{ header: string[], trailer: string[], entries: [...], stats }] */
+  // ---------------- 界面文字 ----------------
+
+  const I18N = {
+    zh: {
+      docTitle: '接龙助手',
+      title: '接龙助手',
+      lead: '把群里乱掉的接龙粘贴进来，自动合并、去重、重新编号，再一键复制回群里。所有内容只在这台设备上处理，不会上传。',
+      step1: '① 粘贴接龙',
+      inputHint:
+        '在群里长按接龙消息复制，再点"从剪贴板粘贴"。同一个接龙的几个版本、或几个不同的接龙，都可以连续粘贴，每次粘贴会自动用 --- 隔开。中文、英文接龙都可以。',
+      inputLabel: '接龙内容',
+      paste: '从剪贴板粘贴',
+      sample: '试试示例',
+      clear: '清空',
+      merge: '② 合并整理',
+      step3: '③ 检查并复制',
+      resultHint:
+        '黄色的"待确认"是在最新版本里消失的人：可能是被别人覆盖了，也可能是本人退出。默认保留，取消勾选就不会出现在结果里。复制出去的文字沿用原接龙的语言。',
+      footer: '纯前端小工具，不收集、不保存任何内容。',
+      source: '源代码',
+      switchTo: 'English',
+      switchToLang: 'en',
+      groupTitle: '接龙 {n}：{title}',
+      untitled: '未命名',
+      statVersions: '合并了 {n} 个版本',
+      statTotal: '共 {n} 条',
+      statMissing: '{n} 人待确认',
+      statLeft: '{n} 人已退出',
+      statWaiting: '{n} 人候补',
+      statDupes: '去掉 {n} 个重复',
+      desc: '活动说明',
+      limit: '人数上限',
+      limitHint:
+        '留空表示不限。"+1" 算 2 个名额。填了之后，超出的人自动排入候补；有人退出或取消勾选时，候补按顺序递补。',
+      spotsLimit: '名额 {used}/{limit}（含 +N）',
+      spotsNoLimit: '共 {heads} 人（含 +N）',
+      spotsWait: '，候补 {n} 条',
+      listLabel: '报名名单',
+      addPerson: '＋ 添加一人',
+      preview: '结果预览',
+      copy: '复制这条接龙',
+      notePh: '备注',
+      ariaKeep: '保留 {who}',
+      ariaName: '名字',
+      ariaNote: '{who} 的备注',
+      ariaDel: '删除 {who}',
+      unnamed: '未填写名字',
+      waitPrefix: '候',
+      badgeMissing: '待确认：最新版本里没有',
+      badgeLeft: '已退出（默认不保留）',
+      badgeAdded: '手动添加',
+      badgePromoted: '由候补递补',
+      badgeAddedFull: '已满，排入候补',
+      badgeOverflow: '超出名额，排入候补',
+      sep: '；',
+      msgNoClipboard: '这个浏览器不支持直接读取剪贴板，请长按输入框选择"粘贴"。',
+      msgClipboardEmpty: '剪贴板是空的，请先在群里复制接龙消息。',
+      msgPasted: '已粘贴，现在共有 {n} 段内容。',
+      msgClipboardDenied: '没能读取剪贴板（可能没有授权），请长按输入框手动粘贴。',
+      msgError: '处理时出错了：{msg}',
+      msgNoList: '没有识别到接龙名单。请确认内容里有"1. 名字"这样的编号行。',
+      msgFound: '识别到 {n} 个接龙',
+      msgFoundMissing: '，有 {n} 人待确认。',
+      msgFoundOk: '，没有需要确认的人。',
+      msgCopied: '已复制，回到群里粘贴发送即可。',
+      msgCopyFailed: '复制失败，请长按结果预览手动复制。',
+      msgDeleted: '已删除 {who}',
+      msgSample: '已填入示例，点"合并整理"看看效果。',
+      msgCleared: '已清空。',
+    },
+    en: {
+      docTitle: 'Sign-up List Helper',
+      title: 'Sign-up List Helper',
+      lead: 'Paste in a messy WeChat sign-up list (接龙). It merges, de-duplicates and renumbers it, then you copy it back to the group. Everything stays on this device. Nothing is uploaded.',
+      step1: '① Paste the list',
+      inputHint:
+        'In the group, long-press the sign-up message and copy it, then tap "Paste from clipboard". You can paste several versions of the same list, or several different lists. Each paste is separated with ---. Chinese and English lists both work.',
+      inputLabel: 'Sign-up text',
+      paste: 'Paste from clipboard',
+      sample: 'Try a sample',
+      clear: 'Clear',
+      merge: '② Merge & tidy',
+      step3: '③ Review & copy',
+      resultHint:
+        'Yellow "to confirm" rows are people missing from the latest version: someone may have overwritten them, or they dropped out. They are kept by default. Untick to leave them out. The copied text keeps the original list\'s language.',
+      footer: 'A small in-browser tool. Nothing is collected or stored.',
+      source: 'Source code',
+      switchTo: '中文',
+      switchToLang: 'zh-CN',
+      groupTitle: 'List {n}: {title}',
+      untitled: 'Untitled',
+      statVersions: 'merged {n} versions',
+      statTotal: '{n} entries',
+      statMissing: '{n} to confirm',
+      statLeft: '{n} dropped out',
+      statWaiting: '{n} on waitlist',
+      statDupes: '{n} duplicates removed',
+      desc: 'Description',
+      limit: 'Spot limit',
+      limitHint:
+        'Leave blank for no limit. "+1" takes 2 spots. With a limit, extra people go to the waitlist, and when someone drops out or is unticked, the waitlist moves up in order.',
+      spotsLimit: 'Spots {used}/{limit} (incl. +N)',
+      spotsNoLimit: '{heads} people (incl. +N)',
+      spotsWait: ', {n} on waitlist',
+      listLabel: 'Sign-up list',
+      addPerson: '＋ Add a person',
+      preview: 'Preview',
+      copy: 'Copy this list',
+      notePh: 'Note',
+      ariaKeep: 'Keep {who}',
+      ariaName: 'Name',
+      ariaNote: 'Note for {who}',
+      ariaDel: 'Remove {who}',
+      unnamed: 'unnamed',
+      waitPrefix: 'W',
+      badgeMissing: 'To confirm: not in the latest version',
+      badgeLeft: 'Dropped out (left out by default)',
+      badgeAdded: 'Added by hand',
+      badgePromoted: 'Moved up from waitlist',
+      badgeAddedFull: 'Full, added to waitlist',
+      badgeOverflow: 'Over the limit, moved to waitlist',
+      sep: '; ',
+      msgNoClipboard: 'This browser can\'t read the clipboard directly. Long-press the text box and choose Paste.',
+      msgClipboardEmpty: 'The clipboard is empty. Copy the sign-up message in the group first.',
+      msgPasted: 'Pasted. {n} section(s) so far.',
+      msgClipboardDenied: 'Couldn\'t read the clipboard (permission may be blocked). Long-press the text box to paste.',
+      msgError: 'Something went wrong: {msg}',
+      msgNoList: 'No sign-up list found. Check that the text has numbered lines like "1. Name".',
+      msgFound: 'Found {n} list(s)',
+      msgFoundMissing: ', {n} to confirm.',
+      msgFoundOk: ', nothing to confirm.',
+      msgCopied: 'Copied. Paste it back into the group.',
+      msgCopyFailed: 'Copy failed. Long-press the preview to copy it by hand.',
+      msgDeleted: 'Removed {who}',
+      msgSample: 'Sample filled in. Tap "Merge & tidy" to see it work.',
+      msgCleared: 'Cleared.',
+    },
+  };
+
+  const SAMPLES = {
+    zh: [
+      '#接龙',
+      '周六羽毛球 12/20 下午2-4点',
+      '地点：社区中心 3号场',
+      '限 6 人，场地费 AA',
+      '',
+      '1. 阿明',
+      '2. 小红 +1',
+      '3. 大伟',
+      '4. 阿芳',
+      '6. 老周',
+      '---',
+      '#接龙',
+      '周六羽毛球 12/20 下午2-4点',
+      '地点：社区中心 3号场',
+      '限 6 人，场地费 AA',
+      '',
+      '1. 阿明',
+      '2. 小红 +1',
+      '3. 大伟',
+      '4. 阿杰 5. 莉莉',
+      '6. 老周 取消',
+      '',
+      '候补：',
+      '1. Kevin Wu',
+      '2. 阿萍',
+      '---',
+      '#接龙',
+      '周日匹克球 12/21 上午10点',
+      '1. 阿明',
+      '2. 小林',
+    ].join('\n'),
+    en: [
+      '#Group Note',
+      'Sat Badminton Dec 20, 2-4pm',
+      'Community Centre, Court 3',
+      'Max 6 players, split court fee',
+      '',
+      '1. Alex',
+      '2. Mia +1',
+      '3. David',
+      '4. Grace',
+      '6. Leo',
+      '---',
+      '#Group Note',
+      'Sat Badminton Dec 20, 2-4pm',
+      'Community Centre, Court 3',
+      'Max 6 players, split court fee',
+      '',
+      '1. Alex',
+      '2. Mia +1',
+      '3. David',
+      '4. Jack 5. Lily',
+      '6. Leo out',
+      '',
+      'Waitlist:',
+      '1. Kevin Wu',
+      '2. Sam',
+      '---',
+      '#Group Note',
+      'Sun Pickleball Dec 21, 10am',
+      '1. Alex',
+      '2. Lin',
+    ].join('\n'),
+  };
+
+  const STORAGE_KEY = 'jielong-helper.lang';
+
+  function initialLang() {
+    try {
+      const saved = window.localStorage.getItem(STORAGE_KEY);
+      if (saved === 'zh' || saved === 'en') return saved;
+    } catch (err) {
+      // 隐私模式等情况下 localStorage 不可用：忽略，按浏览器语言来
+    }
+    const nav = (navigator.languages && navigator.languages[0]) || navigator.language || 'zh';
+    return /^zh/i.test(nav) ? 'zh' : 'en';
+  }
+
+  let uiLang = initialLang();
+
+  /** 取界面文字并填入参数：t('msgPasted', { n: 2 }) */
+  function t(key, params) {
+    const dict = I18N[uiLang] || I18N.zh;
+    let s = dict[key] != null ? dict[key] : I18N.zh[key] != null ? I18N.zh[key] : key;
+    for (const [k, v] of Object.entries(params || {})) {
+      s = s.split('{' + k + '}').join(String(v));
+    }
+    return s;
+  }
+
+  function applyStaticText() {
+    document.documentElement.lang = uiLang === 'zh' ? 'zh-CN' : 'en';
+    document.title = t('docTitle');
+    document.querySelectorAll('[data-i18n]').forEach((node) => {
+      node.textContent = t(node.getAttribute('data-i18n'));
+    });
+    // 切换按钮用目标语言显示，并标注 lang，读屏软件会用对应语言朗读
+    langBtn.textContent = t('switchTo');
+    langBtn.setAttribute('lang', t('switchToLang'));
+  }
+
+  function setLang(lang) {
+    uiLang = lang;
+    try {
+      window.localStorage.setItem(STORAGE_KEY, lang);
+    } catch (err) {
+      // 存不了就只在本次有效
+    }
+    applyStaticText();
+    if (groups.length) renderGroups(); // 已有结果时，用新语言重画（编辑内容保留在 groups 里）
+  }
+
+  // ---------------- 状态 ----------------
+
+  /** 当前合并结果：[{ header: string[], trailer: string[], entries: [...], limit, lang, stats }] */
   let groups = [];
   let idSeq = 0;
 
-  const SAMPLE = [
-    '#接龙',
-    '周六羽毛球 12/20 下午2-4点',
-    '地点：社区中心 3号场',
-    '限 12 人，场地费 AA',
-    '',
-    '1. 阿明',
-    '2. 小红 +1',
-    '3. 大伟',
-    '4. 阿芳',
-    '6. 老周',
-    '---',
-    '#接龙',
-    '周六羽毛球 12/20 下午2-4点',
-    '地点：社区中心 3号场',
-    '限 12 人，场地费 AA',
-    '',
-    '1. 阿明',
-    '2. 小红 +1',
-    '3. 大伟',
-    '4. 阿杰 5. 莉莉',
-    '6. 老周 取消',
-    '---',
-    '#接龙',
-    '周日匹克球 12/21 上午10点',
-    '1. 阿明',
-    '2. 小林',
-  ].join('\n');
-
-  const BADGE = {
-    ok: '',
-    missing: '待确认：最新版本里没有',
-    left: '已退出（默认不保留）',
-    added: '手动添加',
-  };
+  const BADGE_KEY = { missing: 'badgeMissing', left: 'badgeLeft', added: 'badgeAdded' };
 
   function announce(msg) {
     // 先清空再写入，确保读屏软件对相同文字也会重新播报
     statusEl.textContent = '';
-    window.setTimeout(() => { statusEl.textContent = msg; }, 50);
+    window.setTimeout(() => {
+      statusEl.textContent = msg;
+    }, 50);
   }
 
   function appendVersion(text) {
@@ -76,22 +306,21 @@
 
   async function pasteFromClipboard() {
     if (!navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
-      announce('这个浏览器不支持直接读取剪贴板，请长按输入框选择"粘贴"。');
+      announce(t('msgNoClipboard'));
       input.focus();
       return;
     }
     try {
       const text = await navigator.clipboard.readText();
       if (!text || !text.trim()) {
-        announce('剪贴板是空的，请先在群里复制接龙消息。');
+        announce(t('msgClipboardEmpty'));
         return;
       }
       appendVersion(text);
-      const count = J.splitVersions(input.value).length;
-      announce('已粘贴，现在共有 ' + count + ' 段内容。');
+      announce(t('msgPasted', { n: J.splitVersions(input.value).length }));
     } catch (err) {
       console.warn('[jielong] 读取剪贴板失败', err);
-      announce('没能读取剪贴板（可能没有授权），请长按输入框手动粘贴。');
+      announce(t('msgClipboardDenied'));
       input.focus();
     }
   }
@@ -132,18 +361,20 @@
     return node;
   }
 
+  // ---------------- 合并与渲染 ----------------
+
   function runMerge() {
     let res;
     try {
       res = J.process(input.value);
     } catch (err) {
       console.error('[jielong] 合并失败', err);
-      announce('处理时出错了：' + err.message);
+      announce(t('msgError', { msg: err.message }));
       return;
     }
     if (!res.groups.length) {
       resultSec.hidden = true;
-      announce('没有识别到接龙名单。请确认内容里有"1. 名字"这样的编号行。');
+      announce(t('msgNoList'));
       return;
     }
     groups = res.groups.map((g) => ({
@@ -155,7 +386,7 @@
     resultTitle.focus();
     const missing = groups.reduce((n, g) => n + g.stats.missing, 0);
     announce(
-      '识别到 ' + groups.length + ' 个接龙' + (missing ? '，有 ' + missing + ' 人待确认。' : '，没有需要确认的人。')
+      t('msgFound', { n: groups.length }) + (missing ? t('msgFoundMissing', { n: missing }) : t('msgFoundOk'))
     );
   }
 
@@ -166,18 +397,24 @@
   function renderGroup(g, gi) {
     const gid = 'g' + gi;
     const card = el('article', { className: 'card', 'aria-labelledby': gid + '-h' });
-    card.append(el('h3', { id: gid + '-h' }, '接龙 ' + (gi + 1) + '：' + (g.header[0] || '未命名')));
+    // 标题来自原消息，用原消息的语言标注，读屏软件会正确朗读
+    const h = el('h3', { id: gid + '-h' });
+    h.textContent = t('groupTitle', { n: gi + 1, title: g.header[0] || t('untitled') });
+    card.append(h);
 
     const s = g.stats;
-    const parts = ['合并了 ' + s.versions + ' 个版本', '共 ' + s.total + ' 人'];
-    if (s.missing) parts.push(s.missing + ' 人待确认');
-    if (s.left) parts.push(s.left + ' 人已退出');
-    if (s.dupes) parts.push('去掉 ' + s.dupes + ' 个重复');
+    const parts = [t('statVersions', { n: s.versions }), t('statTotal', { n: s.total })];
+    if (s.missing) parts.push(t('statMissing', { n: s.missing }));
+    if (s.left) parts.push(t('statLeft', { n: s.left }));
+    if (s.waiting) parts.push(t('statWaiting', { n: s.waiting }));
+    if (s.dupes) parts.push(t('statDupes', { n: s.dupes }));
     card.append(el('p', { className: 'stats' }, parts.join(' · ')));
 
     // 活动说明（第一行是标题），可直接编辑
-    card.append(el('label', { for: gid + '-desc' }, '活动说明'));
-    const desc = el('textarea', { id: gid + '-desc', rows: Math.max(2, g.header.length) });
+    card.append(el('label', { for: gid + '-desc' }, t('desc')));
+    const desc = el('textarea', {
+      id: gid + '-desc', rows: Math.max(2, g.header.length), lang: g.lang === 'zh' ? 'zh-CN' : 'en',
+    });
     desc.value = g.header.join('\n');
     desc.addEventListener('input', () => {
       g.header = desc.value.split('\n');
@@ -185,14 +422,32 @@
     });
     card.append(desc);
 
-    card.append(el('h4', { className: 'visually-hidden', id: gid + '-list' }, '报名名单'));
+    // 人数上限：决定候补递补。从说明里自动读出，读不到时可以手动填。
+    card.append(el('label', { for: gid + '-limit' }, t('limit')));
+    card.append(el('p', { className: 'hint', id: gid + '-limit-hint' }, t('limitHint')));
+    const lim = el('input', {
+      type: 'number', id: gid + '-limit', className: 'limit', inputmode: 'numeric',
+      min: '1', step: '1', 'aria-describedby': gid + '-limit-hint',
+    });
+    lim.value = g.limit || '';
+    lim.addEventListener('input', () => {
+      const n = parseInt(lim.value, 10);
+      g.limit = n > 0 ? n : null;
+      refreshNumbers(g, gi);
+    });
+    card.append(lim);
+    // 名额汇总，变化时读屏软件会播报
+    card.append(el('p', { className: 'spots', id: gid + '-spots', 'aria-live': 'polite' }));
+
+    card.append(el('h4', { className: 'visually-hidden', id: gid + '-list' }, t('listLabel')));
     const list = el('ul', { className: 'entries', id: gid + '-entries', 'aria-labelledby': gid + '-list' });
-    g.entries.forEach((e) => list.append(renderEntry(g, gi, e)));
+    // 按"主名单 → 候补 → 手动添加"的顺序显示，和输出一致
+    J.arrange(g).ordered.forEach((e) => list.append(renderEntry(g, gi, e)));
     card.append(list);
 
-    const addBtn = el('button', { type: 'button' }, '＋ 添加一人');
+    const addBtn = el('button', { type: 'button' }, t('addPerson'));
     addBtn.addEventListener('click', () => {
-      const e = { id: 'e' + idSeq++, name: '', note: '', status: 'added', include: true };
+      const e = { id: 'e' + idSeq++, name: '', note: '', status: 'added', include: true, wait: false };
       g.entries.push(e);
       const li = renderEntry(g, gi, e);
       list.append(li);
@@ -203,13 +458,15 @@
     row.append(addBtn);
     card.append(row);
 
-    card.append(el('label', { for: gid + '-preview' }, '结果预览'));
-    card.append(el('pre', { className: 'preview', id: gid + '-preview', tabindex: '0' }));
+    card.append(el('label', { for: gid + '-preview' }, t('preview')));
+    card.append(
+      el('pre', { className: 'preview', id: gid + '-preview', tabindex: '0', lang: g.lang === 'zh' ? 'zh-CN' : 'en' })
+    );
 
-    const copyBtn = el('button', { type: 'button', className: 'primary' }, '复制这条接龙');
+    const copyBtn = el('button', { type: 'button', className: 'primary' }, t('copy'));
     copyBtn.addEventListener('click', async () => {
       const ok = await copyText(J.formatJielong(g));
-      announce(ok ? '已复制，回到群里粘贴发送即可。' : '复制失败，请长按结果预览手动复制。');
+      announce(ok ? t('msgCopied') : t('msgCopyFailed'));
     });
     card.append(copyBtn);
 
@@ -227,19 +484,22 @@
     const num = el('span', { className: 'num', 'aria-hidden': 'true' });
     const name = el('input', { type: 'text', className: 'name', id: e.id + '-name', autocomplete: 'off' });
     name.value = e.name;
-    const note = el('input', { type: 'text', className: 'note', id: e.id + '-note', autocomplete: 'off', placeholder: '备注' });
+    const note = el('input', {
+      type: 'text', className: 'note', id: e.id + '-note', autocomplete: 'off', placeholder: t('notePh'),
+    });
     note.value = e.note;
     const del = el('button', { type: 'button', className: 'icon-btn' }, '✕');
-    const badge = el('span', { className: 'badge', id: e.id + '-badge' }, BADGE[e.status] || '');
-    if (!BADGE[e.status]) badge.hidden = true;
+    // 徽标文字由 refreshNumbers 根据状态和是否递补统一填写
+    const badge = el('span', { className: 'badge', id: e.id + '-badge' });
+    badge.hidden = true;
 
     const syncLabels = () => {
-      const who = e.name.trim() || '未填写名字';
-      cb.setAttribute('aria-label', '保留 ' + who);
-      name.setAttribute('aria-label', '名字');
-      note.setAttribute('aria-label', who + ' 的备注');
-      del.setAttribute('aria-label', '删除 ' + who);
-      if (BADGE[e.status]) name.setAttribute('aria-describedby', badge.id);
+      const who = e.name.trim() || t('unnamed');
+      cb.setAttribute('aria-label', t('ariaKeep', { who }));
+      name.setAttribute('aria-label', t('ariaName'));
+      note.setAttribute('aria-label', t('ariaNote', { who }));
+      del.setAttribute('aria-label', t('ariaDel', { who }));
+      name.setAttribute('aria-describedby', badge.id);
     };
     syncLabels();
 
@@ -250,11 +510,13 @@
     name.addEventListener('input', () => {
       e.name = name.value;
       syncLabels();
-      updatePreview(g, gi);
+      // 名字从空变成有内容（或反过来）会影响谁算在名单里，所以重算编号而不只是预览
+      refreshNumbers(g, gi);
     });
     note.addEventListener('input', () => {
       e.note = note.value;
-      updatePreview(g, gi);
+      // 备注里的 "+1" 会改变占用的名额，可能引起递补，所以也要重算
+      refreshNumbers(g, gi);
     });
     del.addEventListener('click', () => {
       const idx = g.entries.indexOf(e);
@@ -264,24 +526,61 @@
       li.remove();
       refreshNumbers(g, gi);
       if (nextLi) nextLi.querySelector('input.name').focus();
-      announce('已删除' + (e.name.trim() ? ' ' + e.name.trim() : ''));
+      announce(t('msgDeleted', { who: e.name.trim() }).trim());
     });
 
     li.append(cb, num, name, note, del, badge);
     return li;
   }
 
-  /** 按勾选状态重新编号（不重建 DOM，避免打断正在输入的焦点），并刷新预览。 */
+  /** 每一行的提示文字：原有状态 + 递补 / 转入候补说明。状态都用文字表达，不只靠颜色。 */
+  function badgeText(e, inMain, inWait) {
+    const parts = [];
+    if (BADGE_KEY[e.status]) parts.push(t(BADGE_KEY[e.status]));
+    if (e.include) {
+      if (e.wait && inMain) parts.push(t('badgePromoted'));
+      else if (inWait && e.status === 'added') parts.push(t('badgeAddedFull'));
+      else if (inWait && !e.wait) parts.push(t('badgeOverflow'));
+    }
+    return parts.join(t('sep'));
+  }
+
+  /**
+   * 重新编号（不重建 DOM，避免打断正在输入的焦点），并刷新名额汇总和预览。
+   * 谁在主名单、谁在候补由 Jielong.arrange 决定，和复制出去的结果一致。
+   */
   function refreshNumbers(g, gi) {
-    let n = 0;
+    const arranged = J.arrange(g);
+    const mainPos = new Map(arranged.main.map((e, i) => [e, i + 1]));
+    const waitPos = new Map(arranged.wait.map((e, i) => [e, i + 1]));
     for (const e of g.entries) {
       const li = document.getElementById(e.id);
       if (!li) continue;
+      const inMain = mainPos.has(e);
+      const inWait = waitPos.has(e);
       li.className =
         'entry' +
         (e.status !== 'ok' ? ' is-' + e.status : '') +
+        (inWait ? ' is-wait' : '') +
         (e.include ? '' : ' is-excluded');
-      li.querySelector('.num').textContent = e.include ? ++n + '.' : '–';
+      li.querySelector('.num').textContent = inMain
+        ? mainPos.get(e) + '.'
+        : inWait
+          ? t('waitPrefix') + waitPos.get(e)
+          : '–';
+      const badge = li.querySelector('.badge');
+      const text = badgeText(e, inMain, inWait);
+      badge.textContent = text;
+      badge.hidden = !text;
+    }
+
+    const spots = document.getElementById('g' + gi + '-spots');
+    if (spots) {
+      const waitPart = arranged.wait.length ? t('spotsWait', { n: arranged.wait.length }) : '';
+      spots.textContent = arranged.limit
+        ? t('spotsLimit', { used: arranged.mainHeads, limit: arranged.limit }) + waitPart
+        : t('spotsNoLimit', { heads: arranged.mainHeads }) + waitPart;
+      spots.classList.toggle('is-full', Boolean(arranged.limit) && arranged.mainHeads >= arranged.limit);
     }
     updatePreview(g, gi);
   }
@@ -301,10 +600,13 @@
     link.hidden = false;
   })();
 
+  applyStaticText();
+
+  langBtn.addEventListener('click', () => setLang(uiLang === 'zh' ? 'en' : 'zh'));
   $('btn-paste').addEventListener('click', pasteFromClipboard);
   $('btn-sample').addEventListener('click', () => {
-    input.value = SAMPLE;
-    announce('已填入示例，点"合并整理"看看效果。');
+    input.value = SAMPLES[uiLang] || SAMPLES.zh;
+    announce(t('msgSample'));
   });
   $('btn-clear').addEventListener('click', () => {
     input.value = '';
@@ -312,7 +614,7 @@
     groupsEl.replaceChildren();
     resultSec.hidden = true;
     input.focus();
-    announce('已清空。');
+    announce(t('msgCleared'));
   });
   $('btn-merge').addEventListener('click', runMerge);
 })();

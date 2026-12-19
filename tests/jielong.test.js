@@ -152,6 +152,183 @@ test('输出格式：标题、说明、名单、附注', () => {
   assert.equal(out, '#接龙\n周六羽毛球\n地点：社区中心\n\n1. 阿明\n2. 小红 +1\n\n场地费 AA');
 });
 
+// ---------- 候补 ----------
+
+const waitNames = (g) => J.arrange(g).wait.map((e) => e.name);
+const mainNames = (g) => J.arrange(g).main.map((e) => e.name);
+
+test('识别候补区：编号从 1 重新开始，不会混进主名单', () => {
+  const v = J.parseVersion('活动\n1. 阿明\n2. 小红\n候补：\n1. 小林\n2. Kevin Wu');
+  assert.deepEqual(v.items.filter((i) => !i.wait).map((i) => i.name), ['阿明', '小红']);
+  assert.deepEqual(v.items.filter((i) => i.wait).map((i) => i.name), ['小林', 'Kevin Wu']);
+  assert.equal(v.waitLabel, '候补');
+});
+
+test('候补写在同一行、英文 Waitlist 标题都能识别', () => {
+  const a = J.parseVersion('活动\n1. 阿明\n候补：1. 小林 2. 阿芳');
+  assert.deepEqual(a.items.filter((i) => i.wait).map((i) => i.name), ['小林', '阿芳']);
+  const b = J.parseVersion('活动\n1. 阿明\nWaitlist:\n1. Kevin');
+  assert.deepEqual(b.items.filter((i) => i.wait).map((i) => i.name), ['Kevin']);
+});
+
+test('"候补规则：…"这类说明不会被当成候补区', () => {
+  const v = J.parseVersion('活动\n候补规则：有人退出按顺序递补\n1. 阿明');
+  assert.ok(v.header.includes('候补规则：有人退出按顺序递补'));
+  assert.equal(v.items[0].wait, false);
+});
+
+test('从说明里读出人数上限', () => {
+  assert.equal(J.parseLimit(['周六羽毛球', '限 12 人，AA']), 12);
+  assert.equal(J.parseLimit(['名额：8人']), 8);
+  assert.equal(J.parseLimit(['16人满即止']), 16);
+  assert.equal(J.parseLimit(['12/20 下午2点 3号场']), null);
+});
+
+test('没有上限时保持原来的候补分区', () => {
+  const r = J.process('#接龙\n活动\n1. A\n2. B\n候补\n1. C');
+  const g = r.groups[0];
+  assert.equal(g.limit, null);
+  assert.deepEqual(mainNames(g), ['A', 'B']);
+  assert.deepEqual(waitNames(g), ['C']);
+});
+
+test('有人退出时候补按顺序递补', () => {
+  const r = J.process('#接龙\n活动 限3人\n1. A\n2. B\n3. C 取消\n候补：\n1. D\n2. E');
+  const g = r.groups[0];
+  assert.equal(g.limit, 3);
+  assert.deepEqual(mainNames(g), ['A', 'B', 'D']);
+  assert.deepEqual(waitNames(g), ['E']);
+});
+
+test('取消勾选也会触发递补', () => {
+  const r = J.process('#接龙\n活动 限2人\n1. A\n2. B\n候补：\n1. C');
+  const g = r.groups[0];
+  g.entries.find((e) => e.name === 'A').include = false;
+  assert.deepEqual(mainNames(g), ['B', 'C']);
+  assert.deepEqual(waitNames(g), []);
+});
+
+test('满员时手动添加的人排到候补末尾，不插队', () => {
+  const r = J.process('#接龙\n活动 限2人\n1. A\n2. B\n候补：\n1. C');
+  const g = r.groups[0];
+  g.entries.push({ name: '新人', note: '', status: 'added', include: true, wait: false });
+  assert.deepEqual(mainNames(g), ['A', 'B']);
+  assert.deepEqual(waitNames(g), ['C', '新人']);
+});
+
+test('主名单超过上限：多出来的人排入候补', () => {
+  const r = J.process('#接龙\n活动 限2人\n1. A\n2. B\n3. C');
+  assert.deepEqual(waitNames(r.groups[0]), ['C']);
+});
+
+test('跨版本：候补被递补进主名单后，排在主名单里', () => {
+  const r = J.process(
+    '#接龙\n活动\n1. A\n2. B\n候补：\n1. C\n---\n#接龙\n活动\n1. A\n2. C\n候补：\n1. D'
+  );
+  const g = r.groups[0];
+  // B 在新版本里消失（待确认，默认保留）；C 已在主名单；D 在候补
+  assert.deepEqual(mainNames(g), ['A', 'B', 'C']);
+  assert.deepEqual(waitNames(g), ['D']);
+});
+
+test('输出带候补区，沿用原来的候补标题', () => {
+  const r = J.process('#接龙\n周六羽毛球 限2人\n1. 阿明\n2. 小红\n替补名单：\n1. 小林');
+  assert.equal(
+    J.formatJielong(r.groups[0]),
+    '#接龙\n周六羽毛球 限2人\n\n1. 阿明\n2. 小红\n\n替补：\n1. 小林'
+  );
+});
+
+// ---------- +N 占名额 ----------
+
+test('+N 计入人数：+1 占 2 个名额，+2 占 3 个', () => {
+  assert.equal(J.headcount(''), 1);
+  assert.equal(J.headcount('+1'), 2);
+  assert.equal(J.headcount('+2 带同事'), 3);
+  assert.equal(J.headcount('带朋友'), 1); // 人数不确定，不猜
+});
+
+test('有上限时 +1 占名额，放不下的整条进候补，后面的人也不插队', () => {
+  // 限 4 人：A(1) + B+1(2) = 3，C+1 需要 2 个放不下 → 候补；D 只要 1 个，但排在 C 后面，也进候补
+  const r = J.process('#接龙\n活动 限4人\n1. A\n2. B +1\n3. C +1\n4. D');
+  const g = r.groups[0];
+  assert.deepEqual(mainNames(g), ['A', 'B']);
+  assert.deepEqual(waitNames(g), ['C', 'D']);
+  assert.equal(g.stats.heads, 6);
+});
+
+test('有人退出腾出名额后，带 +1 的候补能整体递补', () => {
+  const r = J.process('#接龙\n活动 限3人\n1. A\n2. B\n3. C 取消\n候补：\n1. D +1');
+  const g = r.groups[0];
+  assert.deepEqual(mainNames(g), ['A', 'B']); // 只空出 1 个，D+1 要 2 个，还在候补
+  g.entries.find((e) => e.name === 'B').include = false;
+  assert.deepEqual(mainNames(g), ['A', 'D']); // 再空出 1 个，D+1 进主名单
+});
+
+// ---------- 英文关键词，输出跟随消息语言 ----------
+
+test('识别英文接龙：#Group Note 标签、e.g. 示例行、Max 上限', () => {
+  const v = J.parseVersion('#Group Note\nSat Badminton 2-4pm\nMax 6 players\ne.g. Your name\n1. Alex\n2. Mia +1');
+  assert.equal(v.tag, '#Group Note');
+  assert.equal(v.lang, 'en');
+  assert.equal(v.limit, 6);
+  assert.deepEqual(v.header, ['Sat Badminton 2-4pm', 'Max 6 players']);
+  assert.deepEqual(v.items.map((i) => i.name), ['Alex', 'Mia']);
+});
+
+test('英文上限的各种写法', () => {
+  assert.equal(J.parseLimit(['limit: 12']), 12);
+  assert.equal(J.parseLimit(['up to 8 players']), 8);
+  assert.equal(J.parseLimit(['16 players max']), 16);
+  assert.equal(J.parseLimit(['10 spots only']), 10);
+  assert.equal(J.parseLimit(['Court 3, Dec 20, 2-4pm']), null);
+});
+
+test('英文退出：备注 out / cancelled，单独一行 "Tom is out" / "Sam can\'t make it"', () => {
+  const r = J.process('#Group Note\nGame night\n1. Leo out\n2. Tom\n3. Sam\n4. Amy cancelled\nTom is out\nSam can\'t make it');
+  const st = Object.fromEntries(r.groups[0].entries.map((e) => [e.name, e.status]));
+  assert.deepEqual(st, { Leo: 'left', Tom: 'left', Sam: 'left', Amy: 'left' });
+});
+
+test('英文单词边界：名字或备注里包含 out 的不算退出', () => {
+  const r = J.process('#Group Note\nGame night\n1. Scout\n2. Mia outdoor court ok');
+  assert.ok(r.groups[0].entries.every((e) => e.status === 'ok'));
+});
+
+test('英文候补：Waitlist / Reserves / Standby', () => {
+  for (const label of ['Waitlist:', 'Waiting list', 'Reserves:', 'Standby']) {
+    const v = J.parseVersion('Game\n1. Alex\n' + label + '\n1. Kevin');
+    assert.equal(v.items.find((i) => i.name === 'Kevin').wait, true, label);
+  }
+});
+
+test('"Reserve the court by Friday" 这类说明不会被当成候补区', () => {
+  const v = J.parseVersion('Game\nReserve the court by Friday\n1. Alex');
+  assert.ok(v.header.includes('Reserve the court by Friday'));
+});
+
+test('输出跟随英文消息：沿用 #Group Note，候补用英文冒号', () => {
+  const r = J.process('#Group Note\nSat Badminton\nMax 2\n1. Alex\n2. Mia\n3. Leo');
+  const g = r.groups[0];
+  assert.equal(g.lang, 'en');
+  assert.equal(J.formatJielong(g), '#Group Note\nSat Badminton\nMax 2\n\n1. Alex\n2. Mia\n\nWaitlist:\n1. Leo');
+});
+
+test('中文消息里写英文名，仍按中文输出', () => {
+  const r = J.process('#接龙\n周六羽毛球 限1人\n1. Alex\n2. Mia');
+  const g = r.groups[0];
+  assert.equal(g.lang, 'zh');
+  assert.match(J.formatJielong(g), /\n候补：\n1\. Mia$/);
+});
+
+test('中英混合的多个接龙各自按自己的语言输出', () => {
+  const r = J.process('#接龙\n周六羽毛球\n1. 阿明\n---\n#Group Note\nSunday Pickleball\n1. Alex');
+  const zh = r.groups.find((g) => g.lang === 'zh');
+  const en = r.groups.find((g) => g.lang === 'en');
+  assert.ok(J.formatJielong(zh).startsWith('#接龙\n周六羽毛球'));
+  assert.ok(J.formatJielong(en).startsWith('#Group Note\nSunday Pickleball'));
+});
+
 test('没有名单的输入返回空分组', () => {
   const r = J.process('今天天气不错');
   assert.equal(r.groups.length, 0);

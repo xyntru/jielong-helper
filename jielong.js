@@ -40,14 +40,30 @@
     }
   })();
 
-  const WITHDRAW_WORDS = '(?:退出|退了|取消|不来|来不了|请假)';
-  const WITHDRAW_RE = new RegExp(WITHDRAW_WORDS);
-  // 单独一行的退出声明，如 "李四退出"、"@王五 请假"。名字用非贪婪匹配，最长 20 字。
-  const WITHDRAW_LINE_RE = new RegExp('^@?([^\\s@]{1,20}?)\\s*(?:已经|已)?' + WITHDRAW_WORDS);
+  // ---- 中英文关键词 ----
+  // 群里的接龙可能是中文、英文或混着写，所以每类关键词都同时认两种语言。
+  // 英文词加 \b 边界，避免 "Scout" 里的 "out" 被当成退出。
 
+  const WITHDRAW_WORDS =
+    '(?:退出|退了|取消|不来|来不了|请假|\\bout\\b|\\bcancel(?:l?ed)?\\b|\\bdrop(?:ped)?\\b|' +
+    '\\bwithdraw(?:n)?\\b|\\bcan\'?t\\s+make\\s+it\\b|\\bcannot\\s+make\\s+it\\b|\\bnot\\s+coming\\b)';
+  const WITHDRAW_RE = new RegExp(WITHDRAW_WORDS, 'i');
+  // 单独一行的退出声明，如 "李四退出"、"@王五 请假"、"Tom is out"。名字用非贪婪匹配，最长 20 字。
+  const WITHDRAW_LINE_RE = new RegExp(
+    '^@?([^\\s@]{1,20}?)\\s*(?:已经|已|is\\s+|has\\s+|had\\s+to\\s+)?' + WITHDRAW_WORDS,
+    'i'
+  );
+
+  // 候补区的标题行："候补："、"替补名单"、"Waitlist:"、"Reserves"，后面可以直接跟名单（"候补：1. 小林"）
+  const WAIT_HEADER_RE =
+    /^(候补|替补|排队|备选|等位|waiting\s*list|wait\s*list|waitlist|reserves?|backups?|stand-?by)\s*(?:名单|列表|list)?\s*[:：]?\s*(.*)$/i;
+  const WAIT_NOTE_RE = /候补|替补|\bwait\s*list(?:ed)?\b|\breserve\b|\bstand-?by\b/i;
   const SEPARATOR_LINE_RE = /^\s*(?:-{3,}|={3,}|—{2,})\s*$/;
-  const HEADER_TAG_RE = /^#\s*接龙/;
-  const EXAMPLE_RE = /^例(?:[\s:：]|$)/; // 微信自带接龙里的"例 张三"示例行
+  // 接龙的开头标签。中文微信是 "#接龙"；英文界面和手写的英文接龙常见下面这些写法。
+  const HEADER_TAG_RE = /^#\s*(接龙|group\s*notes?|jielong|sign[\s-]?ups?)/i;
+  // 微信接龙里的示例行："例 张三"、英文 "e.g. Your name" / "Example: …"
+  const EXAMPLE_RE = /^(?:例|e\.?g\.?|example)(?:[\s:：.]|$)/i;
+  const CJK_RE = /[\u3400-\u9fff]/;
 
   function assertString(value, fnName) {
     if (typeof value !== 'string') {
@@ -70,6 +86,20 @@
   /** 去重用的键：忽略大小写、空格和常见连接符，"Tom"、"tom"、"张 三" 各自归一。 */
   function nameKey(name) {
     return String(name).toLowerCase().replace(/[\s·•.\-_]/g, '');
+  }
+
+  /**
+   * 这一条占几个名额："小红 +1" 是本人加 1 位朋友，占 2 个；"Tom +2" 占 3 个。
+   * 只认 "+数字"，"带朋友" 这类说法人数不确定，不猜。
+   */
+  function headcount(note) {
+    const m = String(note || '').match(/\+\s*(\d{1,2})(?!\d)/);
+    return 1 + (m ? Number(m[1]) : 0);
+  }
+
+  /** 文本里有没有中文字符：用来判断这条接龙用的是哪种语言。 */
+  function detectLang(text) {
+    return CJK_RE.test(String(text || '')) ? 'zh' : 'en';
   }
 
   /** "张三 +1 带朋友" → { name: '张三', note: '+1 带朋友' }；"张三+1" 同理。 */
@@ -129,8 +159,29 @@
   }
 
   /**
-   * 解析一个版本，返回 { title, header, trailer, items, withdrawals }。
+   * 从说明里找人数上限："限 12 人"、"名额：12人"、"12人满"。找不到返回 null。
+   * 为什么只认这几种说法：说明里常有别的数字（日期、场号、费用），宁可漏认也不误认，
+   * 漏认时组织者可以在页面上手动填写。
+   */
+  function parseLimit(lines) {
+    for (const l of lines || []) {
+      const s = String(l);
+      const m =
+        s.match(/(?:限|共|名额|最多|上限)\s*[:：]?\s*(\d{1,3})\s*(?:人|位|名|个)/) ||
+        s.match(/(\d{1,3})\s*(?:人|位|名)\s*(?:满|封顶|为止|上限)/) ||
+        // 英文："Max 6"、"limit: 12"、"up to 8 players"、"cap 10"
+        s.match(/\b(?:max(?:imum)?|limit|cap|up\s+to)\b\s*[:：]?\s*(\d{1,3})\b/i) ||
+        // 英文："12 players max"、"8 spots only"、"16 max"
+        s.match(/\b(\d{1,3})\s*(?:people|players|persons|ppl|spots|places)?\s*(?:max(?:imum)?|only|limit)\b/i);
+      if (m && Number(m[1]) > 0) return Number(m[1]);
+    }
+    return null;
+  }
+
+  /**
+   * 解析一个版本，返回 { title, header, trailer, items, withdrawals, waitLabel, limit }。
    * header：名单前的说明行（第一行作标题）；trailer：名单后的附注行。
+   * items 里 wait=true 的是候补区的人。
    */
   function parseVersion(text) {
     assertString(text, 'parseVersion');
@@ -139,31 +190,49 @@
     let trailer = [];
     let items = [];
     const withdrawals = [];
+    let section = 'main';
+    let waitLabel = '';
+    let tag = '';
 
     for (const raw of lines) {
-      const line = raw.trim();
+      let line = raw.trim();
       if (!line) continue;
 
-      if (HEADER_TAG_RE.test(line)) {
-        const rest = line.replace(HEADER_TAG_RE, '').trim(); // "#接龙 周六羽毛球" 同行写法
+      const tm = line.match(HEADER_TAG_RE);
+      if (tm) {
+        tag = '#' + tm[1]; // 记住原来的写法，输出时沿用（"#接龙" 或 "#Group Note"）
+        const rest = line.slice(tm[0].length).trim(); // "#接龙 周六羽毛球" 同行写法
         if (rest && !items.length) header.push(rest);
         continue;
       }
       if (EXAMPLE_RE.test(line)) continue;
+
+      // 候补区标题。只有后面为空或紧跟名单时才算，避免把"候补规则：…"这类说明当成分区。
+      const wm = line.match(WAIT_HEADER_RE);
+      if (wm && (!wm[2].trim() || ITEM_RE.test(wm[2].trim()))) {
+        section = 'wait';
+        waitLabel = wm[1];
+        line = wm[2].trim();
+        if (!line) continue;
+      }
 
       if (ITEM_RE.test(line)) {
         for (const piece of splitItemPieces(line)) {
           const m = piece.match(ITEM_RE);
           if (m) {
             const num = Number(m[1]);
-            // 编号重新从 1 开始：如果前面那一组更像规则，就把它们归回说明
-            if (num === 1 && items.length && looksLikeRules(items)) {
+            // 编号重新从 1 开始：如果前面那一组更像规则，就把它们归回说明。
+            // 候补区从 1 重新编号是正常的，不参与这个判断。
+            if (section === 'main' && num === 1 && items.length && looksLikeRules(items)) {
               header = header.concat(items.map((i) => i.raw), trailer);
               items = [];
               trailer = [];
             }
             const entry = parseEntry(m[2]);
-            if (entry) items.push({ num, raw: piece, ...entry });
+            if (entry) {
+              const wait = section === 'wait' || WAIT_NOTE_RE.test(entry.note);
+              items.push({ num, raw: piece, wait, ...entry });
+            }
           } else if (items.length) {
             // 拆分后不带编号的碎片，接到上一项的备注里，避免丢信息
             const last = items[items.length - 1];
@@ -192,7 +261,14 @@
       if (WITHDRAW_RE.test(item.note)) withdrawals.push(item.name);
     }
 
-    return { title: header[0] || '', header, trailer, items, withdrawals };
+    // 语言跟着消息走：看说明、附注、候补标题里有没有中文；都没有时再看名字
+    const describing = header.concat(trailer, waitLabel ? [waitLabel] : [], tag ? [tag] : []).join(' ');
+    const lang = detectLang(describing.trim() ? describing : items.map((i) => i.name).join(' '));
+
+    return {
+      title: header[0] || '', header, trailer, items, withdrawals,
+      waitLabel, tag, lang, limit: parseLimit(header),
+    };
   }
 
   function titleKey(t) {
@@ -298,14 +374,20 @@
         seenHere.add(k);
         let e = map.get(k);
         if (!e) {
-          e = { key: k, name: it.name, note: it.note, minNum: it.num, firstSeen: seq++, lastSeen: vi, withdrawnAt: -1 };
+          e = {
+            key: k, name: it.name, note: it.note, firstSeen: seq++, lastSeen: vi, withdrawnAt: -1,
+            wait: it.wait, mainMin: Infinity, waitMin: Infinity,
+          };
           map.set(k, e);
         } else {
           if (it.note) e.note = it.note; // 备注以较新的非空版本为准
-          e.minNum = Math.min(e.minNum, it.num);
           e.name = it.name; // 名字写法以较新版本为准
           e.lastSeen = vi;
+          e.wait = it.wait; // 在主名单还是候补，以较新版本为准（候补被递补后会出现在主名单里）
         }
+        // 主名单和候补各自编号，排序时分开比较，避免候补的 "1." 插到主名单最前面
+        if (it.wait) e.waitMin = Math.min(e.waitMin, it.num);
+        else e.mainMin = Math.min(e.mainMin, it.num);
       }
       for (const w of v.withdrawals) {
         const e = map.get(nameKey(w));
@@ -319,47 +401,111 @@
       if (e) e.withdrawnAt = Infinity;
     }
 
+    const rank = (e) => (e.wait ? e.waitMin : e.mainMin);
     const entries = Array.from(map.values())
-      .sort((a, b) => a.minNum - b.minNum || a.firstSeen - b.firstSeen)
+      .sort((a, b) => Number(a.wait) - Number(b.wait) || rank(a) - rank(b) || a.firstSeen - b.firstSeen)
       .map((e) => {
         // 退出后又在更新的版本里重新报名，以报名为准
         const left = e.withdrawnAt >= e.lastSeen;
         const status = left ? 'left' : e.lastSeen === last ? 'ok' : 'missing';
-        return { name: e.name, note: e.note, status, include: status !== 'left' };
+        return { name: e.name, note: e.note, status, include: status !== 'left', wait: Boolean(e.wait) };
       });
 
     const withHeader = versions.filter((v) => v.header.length);
     const latestHeader = withHeader.length ? withHeader[withHeader.length - 1].header : [];
     const latestTrailer = versions[last].trailer;
+    const latestOf = (key) => {
+      const vals = versions.map((v) => v[key]).filter(Boolean);
+      return vals.length ? vals[vals.length - 1] : null;
+    };
+    const lang = versions[last].lang || 'zh';
 
-    return {
+    const result = {
       title: latestHeader[0] || '',
       header: latestHeader.slice(),
       trailer: latestTrailer.slice(),
       entries,
-      stats: {
-        versions: versions.length,
-        total: entries.length,
-        missing: entries.filter((e) => e.status === 'missing').length,
-        left: entries.filter((e) => e.status === 'left').length,
-        dupes,
-      },
+      lang,
+      // 标签、候补标题都沿用原消息的写法；原消息里没有时才按语言给默认值
+      tag: latestOf('tag'),
+      waitLabel: latestOf('waitLabel') || (lang === 'zh' ? '候补' : 'Waitlist'),
+      limit: versions.map((v) => v.limit).filter((n) => n > 0).pop() || null,
     };
+    const arranged = arrange(result);
+    result.stats = {
+      versions: versions.length,
+      total: entries.length,
+      heads: arranged.mainHeads + arranged.waitHeads,
+      missing: entries.filter((e) => e.status === 'missing').length,
+      left: entries.filter((e) => e.status === 'left').length,
+      waiting: arranged.wait.length,
+      dupes,
+    };
+    return result;
+  }
+
+  /**
+   * 决定谁在主名单、谁在候补。页面和输出共用这一个函数，保证看到的就是复制出去的。
+   * - ordered：显示顺序（原主名单 → 原候补 → 手动添加的人），包含未勾选的人。
+   * - 有上限时：按 ordered 的顺序取前 limit 个勾选的人进主名单，其余进候补。
+   *   这样有人退出（取消勾选）时候补自动递补，手动加的人在满员时排到候补末尾。
+   * - 没有上限时：保持接龙里原来的分区。
+   */
+  function arrange(result) {
+    const entries = result.entries || [];
+    const isAdded = (e) => e.status === 'added';
+    const active = (e) => e.include && String(e.name || '').trim();
+    const ordered = [
+      ...entries.filter((e) => !e.wait && !isAdded(e)),
+      ...entries.filter((e) => e.wait && !isAdded(e)),
+      ...entries.filter(isAdded),
+    ];
+    const limit = Number(result.limit) > 0 ? Math.floor(Number(result.limit)) : 0;
+    const chosen = ordered.filter(active);
+    const sumHeads = (list) => list.reduce((n, e) => n + headcount(e.note), 0);
+    let main;
+    let wait;
+    if (limit) {
+      // 按名额（含 +N）依次填满主名单。某一条放不下时，它和它后面的人都进候补：
+      // 保证先来后到，不让后报名的单人越过前面带朋友的人。
+      main = [];
+      wait = [];
+      let used = 0;
+      for (const e of chosen) {
+        const h = headcount(e.note);
+        if (!wait.length && used + h <= limit) {
+          main.push(e);
+          used += h;
+        } else {
+          wait.push(e);
+        }
+      }
+    } else {
+      main = chosen.filter((e) => !e.wait);
+      wait = chosen.filter((e) => e.wait);
+    }
+    return { ordered, main, wait, limit, mainHeads: sumHeads(main), waitHeads: sumHeads(wait) };
   }
 
   /** 生成可以直接发回群里的标准接龙文本。 */
   function formatJielong(result) {
-    const out = ['#接龙'];
+    // 默认 "#接龙"：中文微信会把它识别成可以点"接龙"的消息
+    const out = [result.tag || '#接龙'];
     (result.header || []).forEach((l) => {
       if (String(l).trim()) out.push(String(l).trim());
     });
     out.push('');
-    let n = 0;
-    for (const e of result.entries || []) {
-      const name = String(e.name || '').trim();
-      if (!e.include || !name) continue;
+    const line = (e, i) => {
       const note = String(e.note || '').trim();
-      out.push(++n + '. ' + name + (note ? ' ' + note : ''));
+      return i + 1 + '. ' + String(e.name).trim() + (note ? ' ' + note : '');
+    };
+    const { main, wait } = arrange(result);
+    main.forEach((e, i) => out.push(line(e, i)));
+    if (wait.length) {
+      out.push('');
+      const zh = (result.lang || 'zh') === 'zh';
+      out.push((result.waitLabel || (zh ? '候补' : 'Waitlist')) + (zh ? '：' : ':'));
+      wait.forEach((e, i) => out.push(line(e, i)));
     }
     const trailer = (result.trailer || []).filter((l) => String(l).trim());
     if (trailer.length) {
@@ -388,8 +534,12 @@
     splitVersions,
     parseVersion,
     titleSimilarity,
+    parseLimit,
+    headcount,
+    detectLang,
     groupVersions,
     mergeGroup,
+    arrange,
     formatJielong,
     process,
   };

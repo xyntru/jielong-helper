@@ -71,6 +71,14 @@
     .entry.is-left .badge, .entry.is-added .badge { color: var(--left-text); background: var(--left-bg); }
     .entry.is-excluded input[type="text"] { text-decoration: line-through; color: var(--muted); }
     .icon-btn { padding: 0; width: 44px; color: var(--danger); }
+    .entry.is-wait .num { font-size: 0.85rem; white-space: nowrap; }
+    input.limit { width: 8em; }
+    .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; }
+    .top h1 { margin: 0; }
+    .lead { margin-top: 4px; }
+    .lang-btn { min-width: 88px; }
+    .spots { font-weight: 600; margin: 4px 0 0; }
+    .spots.is-full { color: var(--warn-text); }
     .preview {
       white-space: pre-wrap; word-break: break-word; background: var(--bg);
       border: 1px dashed var(--border); border-radius: 8px; padding: 12px; margin: 8px 0 0; font: inherit;
@@ -85,38 +93,40 @@
 </head>
 <body>
   <main>
-    <header>
-      <h1>接龙助手</h1>
-      <p class="lead">把群里乱掉的接龙粘贴进来，自动合并、去重、重新编号，再一键复制回群里。所有内容只在这台设备上处理，不会上传。</p>
+    <!-- 带 data-i18n 的元素由 app.js 按所选语言填入文字；这里的中文是脚本加载前的默认内容 -->
+    <header class="top">
+      <h1 data-i18n="title">接龙助手</h1>
+      <button id="btn-lang" type="button" class="lang-btn" lang="en">English</button>
     </header>
+    <p class="lead" data-i18n="lead">把群里乱掉的接龙粘贴进来，自动合并、去重、重新编号，再一键复制回群里。所有内容只在这台设备上处理，不会上传。</p>
 
     <section class="card" aria-labelledby="step1-title">
-      <h2 id="step1-title">① 粘贴接龙</h2>
-      <p id="input-hint" class="hint">
-        在群里长按接龙消息复制，再点"从剪贴板粘贴"。同一个接龙的几个版本、或几个不同的接龙，都可以连续粘贴，每次粘贴会自动用 <code>---</code> 隔开。
+      <h2 id="step1-title" data-i18n="step1">① 粘贴接龙</h2>
+      <p id="input-hint" class="hint" data-i18n="inputHint">
+        在群里长按接龙消息复制，再点"从剪贴板粘贴"。同一个接龙的几个版本、或几个不同的接龙，都可以连续粘贴，每次粘贴会自动用 --- 隔开。
       </p>
-      <label for="input">接龙内容</label>
+      <label for="input" data-i18n="inputLabel">接龙内容</label>
       <textarea id="input" rows="10" spellcheck="false" autocomplete="off" aria-describedby="input-hint"></textarea>
       <div class="row">
-        <button id="btn-paste" type="button">从剪贴板粘贴</button>
-        <button id="btn-sample" type="button">试试示例</button>
-        <button id="btn-clear" type="button">清空</button>
+        <button id="btn-paste" type="button" data-i18n="paste">从剪贴板粘贴</button>
+        <button id="btn-sample" type="button" data-i18n="sample">试试示例</button>
+        <button id="btn-clear" type="button" data-i18n="clear">清空</button>
       </div>
-      <button id="btn-merge" type="button" class="primary">② 合并整理</button>
+      <button id="btn-merge" type="button" class="primary" data-i18n="merge">② 合并整理</button>
     </section>
 
     <p id="status" class="status" role="status" aria-live="polite"></p>
 
     <section id="result" aria-labelledby="result-title" hidden>
-      <h2 id="result-title" tabindex="-1">③ 检查并复制</h2>
-      <p class="hint">
+      <h2 id="result-title" tabindex="-1" data-i18n="step3">③ 检查并复制</h2>
+      <p class="hint" data-i18n="resultHint">
         黄色的"待确认"是在最新版本里消失的人：可能是被别人覆盖了，也可能是本人退出。默认保留，取消勾选就不会出现在结果里。
       </p>
       <div id="groups"></div>
     </section>
 
     <footer>
-      <p>纯前端小工具，不收集、不保存任何内容。<a id="source-link" href="https://github.com/" hidden>源代码</a></p>
+      <p><span data-i18n="footer">纯前端小工具，不收集、不保存任何内容。</span> <a id="source-link" href="https://github.com/" hidden data-i18n="source">源代码</a></p>
     </footer>
   </main>
 
