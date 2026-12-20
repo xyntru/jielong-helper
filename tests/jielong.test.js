@@ -131,6 +131,22 @@ test('英文名后面的普通小写词仍是备注', () => {
   assert.deepEqual(J.parseEntry('Leo out'), { name: 'Leo', note: 'out' });
 });
 
+test('微信表情代码和 emoji 不算名字，放进备注保留', () => {
+  assert.deepEqual(J.parseEntry('阿明[Rose]'), { name: '阿明', note: '[Rose]' });
+  assert.deepEqual(J.parseEntry('阿明[玫瑰][玫瑰]'), { name: '阿明', note: '[玫瑰][玫瑰]' });
+  assert.deepEqual(J.parseEntry('[Rose]阿明'), { name: '阿明', note: '[Rose]' });
+  assert.deepEqual(J.parseEntry('阿明🌹'), { name: '阿明', note: '🌹' });
+  assert.deepEqual(J.parseEntry('阿明👍🏻 晚到'), { name: '阿明', note: '晚到 👍🏻' });
+  assert.deepEqual(J.parseEntry('小红[Rose]+1'), { name: '小红+1', note: '[Rose]' });
+  assert.deepEqual(J.parseEntry('jason z🌹'), { name: 'jason z', note: '🌹' });
+});
+
+test('"阿明" 和 "阿明[Rose]" 是同一个人：不重复、不误标待确认', () => {
+  const g = J.process('#接龙\n活动\n1. 阿明\n2. 小红\n---\n#接龙\n活动\n1. 阿明[Rose]\n2. 小红').groups[0];
+  assert.deepEqual(g.entries.map((e) => [e.name, e.status]), [['阿明', 'ok'], ['小红', 'ok']]);
+  assert.match(J.formatJielong(g), /\n1\. 阿明 \[Rose\]\n2\. 小红$/);
+});
+
 test('英文全名整体作名字，同名不同姓不会被误并', () => {
   assert.deepEqual(J.parseEntry('Tom Lee +1'), { name: 'Tom Lee+1', note: '' });
   assert.deepEqual(J.parseEntry('Tom 带朋友'), { name: 'Tom', note: '带朋友' });
@@ -481,6 +497,64 @@ test('带空位的结果再次粘贴，结果不变', () => {
   const opts = { helperUrl: 'https://example.github.io/jielong-helper/' };
   const first = J.formatJielong(J.process('#接龙\n活动\n1. A\n2.\n3.\n\n候补：\n1.').groups[0], opts);
   assert.equal(J.formatJielong(J.process(first).groups[0], opts), first);
+});
+
+// ---------- 句子形式的候补标题 ----------
+
+// 结构仿照真实群消息，名字和邮箱都是虚构的
+const REAL_SHAPE = [
+  '12 月 23 号 周三  7-9  四个场地，转账邮箱 pay@example.com，转账请备注接龙名字，$15',
+  '包场',
+  ...Array.from({ length: 15 }, (_, i) => `${i + 1}. P${i + 1}`),
+  '16.P16', // 点后面没空格
+  '17. P17', '18. P18', '19.  P19', '20. P20',
+  '21.  P2+1', // 帮朋友报名
+  '22.  P22', '23. P23',
+  '24 P24', // 空格代替点
+  '',
+  '以下进入waiting list',
+  '1. W1',
+  '2. W2 ',
+  '3.',
+].join('\n');
+
+test('真实消息结构："以下进入waiting list" 下面是候补，主名单 24 人不被挤掉', () => {
+  const g = J.process(REAL_SHAPE).groups[0];
+  const main = mainNames(g);
+  assert.equal(main.length, 24);
+  assert.deepEqual(main.slice(0, 3), ['P1', 'P2', 'P3']); // 候补的人没有插到前面
+  assert.deepEqual(main.slice(-4), ['P2+1', 'P22', 'P23', 'P24']);
+  assert.deepEqual(waitNames(g), ['W1', 'W2']);
+  assert.deepEqual(g.trailer, []);
+  assert.equal(g.limit, null); // 空位在候补区里，不代表主名单的名额
+  assert.match(J.formatJielong(g), /\n24\. P24\n\n以下进入waiting list\n1\. W1\n2\. W2\n3\.$/);
+});
+
+test('真实消息结构：再次粘贴结果不变', () => {
+  const first = J.formatJielong(J.process(REAL_SHAPE).groups[0]);
+  assert.equal(J.formatJielong(J.process(first).groups[0]), first);
+});
+
+test('其他句子形式的候补标题', () => {
+  for (const hdr of ['以下候补', '候补名单如下：', '以下为替补', 'Waiting list below:', 'Below is the waitlist']) {
+    const g = J.process('#接龙\n活动\n1. A\n2. B\n' + hdr + '\n1. C').groups[0];
+    assert.deepEqual(mainNames(g), ['A', 'B'], hdr);
+    assert.deepEqual(waitNames(g), ['C'], hdr);
+    assert.ok(J.formatJielong(g).includes('\n' + hdr + '\n1. C'), hdr); // 标题原样保留
+  }
+});
+
+test('名单后提到候补但下面没有名单的句子，仍是附注', () => {
+  const v = J.parseVersion('活动\n1. A\n2. B\n候补规则：有人退出按顺序递补');
+  assert.ok(v.trailer.includes('候补规则：有人退出按顺序递补'));
+  assert.ok(v.items.every((i) => !i.wait));
+});
+
+test('名单下面隔一行文字、编号又从 1 开始：第二段当候补，不插进主名单', () => {
+  const g = J.process('#接龙\n活动\n1. A\n2. B\n3. C\n下面的请等通知\n1. D\n2. E').groups[0];
+  assert.deepEqual(mainNames(g), ['A', 'B', 'C']);
+  assert.deepEqual(waitNames(g), ['D', 'E']);
+  assert.match(J.formatJielong(g), /\n3\. C\n\n下面的请等通知\n1\. D\n2\. E$/);
 });
 
 // ---------- 英文关键词，输出跟随消息语言 ----------

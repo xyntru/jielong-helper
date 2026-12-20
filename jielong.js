@@ -24,7 +24,7 @@
 
   // 版本号。发布新版本时用 `npm run bump <新版本>` 一次改齐所有位置
   // （这里、app.js、index.html 的 ?v=、package.json），测试会检查它们是否一致。
-  const VERSION = '0.5.5';
+  const VERSION = '0.5.6';
 
   // 编号后允许的分隔符。(?!\d) 用来排除日期、时间、小数，
   // 例如 "12.20"、"14:00"、"1.5小时" 不会被当成第 12 / 14 / 1 项。
@@ -54,7 +54,8 @@
   const WITHDRAW_RE = new RegExp(WITHDRAW_WORDS, 'i');
   // 单独一行的退出声明，如 "李四退出"、"@王五 请假"、"Tom is out"。名字用非贪婪匹配，最长 20 字。
   const WITHDRAW_LINE_RE = new RegExp(
-    '^@?([^\\s@]{1,20}?)\\s*(?:已经|已|is\\s+|has\\s+|had\\s+to\\s+)?' + WITHDRAW_WORDS,
+    // 名字里不能有标点，避免把 "候补规则：有人退出…" 这样的说明当成某人退出
+    '^@?([^\\s@，,：:。.！!？?；;]{1,20}?)\\s*(?:已经|已|is\\s+|has\\s+|had\\s+to\\s+)?' + WITHDRAW_WORDS,
     'i'
   );
 
@@ -64,10 +65,25 @@
   // 写在名字或备注里的候补标记："候补小林"、"小林(候补)"、"Kevin [waitlist]"、"替补-阿萍"。
   // 连同周围的括号、冒号、连字符一起去掉，只留下名字，并把这个人放进候补。
   // 不包括英文 "reserve"：备注里的 "will reserve court" 不是候补的意思（"Reserves:" 标题行仍然认）。
+  // 句子里提到候补的标题行："以下进入waiting list"、"以下候补"、"候补名单如下"、"Waiting list below"
+  const WAIT_WORD_RE = /候补|替补|排队|备选|等位|waiting\s*list|wait\s*list|waitlist|reserves?|stand-?by/i;
   const WAIT_TAG_RE =
     /[\s(（[【]*(?:候补|替补|waiting\s*list|wait\s*list(?:ed)?|waitlist(?:ed)?|stand-?by)[\s)）\]】:：\-—]*/gi;
   // 本工具自己加在结果末尾的署名行。再次粘贴结果时要忽略，否则会越积越多。
   const SIGNATURE_RE = /^(?:接龙助手|sign-up\s+list\s+helper)\s*[:：]/i;
+  // 表情：微信自带表情复制出来是文字代码 "[Rose]"、"[玫瑰]"（贴回微信会变回表情）；
+  // 还有普通 emoji（🌹、👍🏻）。它们不属于名字。
+  // 旧浏览器不支持 \p{Extended_Pictographic} 时退化为只认 [代码]，而不是让脚本报错。
+  const DECO_RE = (function () {
+    try {
+      return new RegExp(
+        '\\[[^\\[\\]\\s]{1,12}\\]|\\p{Extended_Pictographic}(?:[\\u{1F3FB}-\\u{1F3FF}\\uFE0F]|\\u200D\\p{Extended_Pictographic})*',
+        'gu'
+      );
+    } catch (err) {
+      return /\[[^[\]\s]{1,12}\]/g;
+    }
+  })();
   const SEPARATOR_LINE_RE = /^\s*(?:-{3,}|={3,}|—{2,})\s*$/;
   // 没写点的空位编号："6"（整行只有 1~3 位数字）
   const BARE_SLOT_RE = /^(\d{1,3})$/;
@@ -127,14 +143,25 @@
 
   /** "张三 晚到" → { name: '张三', note: '晚到' }；"张三+1 晚到" → { name: '张三+1', note: '晚到' }。 */
   function parseEntry(text) {
-    const base = splitNameNote(text);
-    if (!base) return null;
+    // 先把表情拿出来："阿明[Rose]"、"阿明🌹" 的名字是 "阿明"，表情放进备注保留。
+    // 否则 "阿明" 和 "阿明[Rose]" 会被当成两个人，阿明还会被误标"待确认"。
+    const decos = [];
+    const plain = String(text)
+      .replace(DECO_RE, (m) => {
+        decos.push(m);
+        return ' ';
+      })
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+    const base = splitNameNote(plain);
+    if (!base) return null; // 空位，或只有表情（"6. [Rose]"）
+    const withDecos = (e) => ({ name: e.name, note: [e.note, decos.join('')].filter(Boolean).join(' ') });
     // "小红+1"、"小红 +1"：小红帮一位不在群里的朋友报名。这是另一个人，单独占一个名额，
     // 名字就叫 "小红+1"（"小红+2" 是她带的第二位）。所以 "+N" 属于名字、不是备注，
     // 这样 "小红" 和 "小红+1" 不会在去重时被当成同一个人。
     const guest = base.note.match(/^\+\s*(\d{1,2})(?!\d)\s*(.*)$/);
-    if (guest) return { name: base.name + '+' + guest[1], note: guest[2].trim() };
-    return base;
+    if (guest) return withDecos({ name: base.name + '+' + guest[1], note: guest[2].trim() });
+    return withDecos(base);
   }
 
   function splitNameNote(text) {
@@ -296,6 +323,7 @@
     const withdrawals = [];
     let section = 'main';
     let waitLabel = '';
+    let waitHeader = ''; // 原样保留的候补标题行（如 "以下进入waiting list"），输出时照抄
     let tag = '';
     // 编号空位（"6." 后面没有名字）：组织者用它表示总名额，输出时要保留。
     // 分主名单和候补分别记：出现过的最大编号、有没有空位。
@@ -306,6 +334,16 @@
     const nextIsItem = (idx) => {
       const l = (lines[idx + 1] || '').trim();
       return /^2(?:\s*[.、)\]:,，．）](?!\d)|\s+\S|$)/.test(l);
+    };
+
+    // 后面（可以隔空行）是不是从 1 开始的名单："1. …"、"1 …" 或空位 "1"
+    const nextStartsList = (idx) => {
+      for (let j = idx + 1; j < lines.length; j++) {
+        const l = lines[j].trim();
+        if (!l) continue;
+        return /^1(?:\s*[.、)\]:,，．）](?!\d)|\s+\S|$)/.test(l);
+      }
+      return false;
     };
 
     for (let li = 0; li < lines.length; li++) {
@@ -329,6 +367,20 @@
         waitLabel = wm[1];
         line = wm[2].trim();
         if (!line) continue;
+      } else if (
+        section === 'main' &&
+        (items.length || slots.mainMax) &&
+        !ITEM_RE.test(line) &&
+        line.length <= 30 &&
+        WAIT_WORD_RE.test(line) &&
+        nextStartsList(li)
+      ) {
+        // 句子形式的候补标题（"以下进入waiting list"）：名单之后、短句、提到候补、下面紧跟从 1 开始的名单。
+        // 这几个条件一起满足才算，避免把"候补规则：…"之类的说明误当成分区。
+        section = 'wait';
+        waitLabel = line.match(WAIT_WORD_RE)[0];
+        waitHeader = line;
+        continue;
       }
 
       // 编号后面用空格代替点（"2 小红 +1"）：只有接着名单编号时才算名单项——
@@ -371,6 +423,12 @@
               items = [];
               trailer = [];
               slots.mainMax = 0; // 规则的编号不算名额
+            } else if (section === 'main' && num === 1 && items.length && trailer.length) {
+              // 名单下面隔着一行文字、编号又从 1 开始：是第二段名单，按候补处理，
+              // 那行文字当作候补标题。否则这些人会按编号插进主名单前面，把主名单末尾的人挤掉。
+              section = 'wait';
+              waitHeader = trailer.pop();
+              waitLabel = (waitHeader.match(WAIT_WORD_RE) || [''])[0];
             }
             // 先去掉写在名字或备注里的候补标记，再拆名字和备注：
             // "候补小林 晚到" → 名字 "小林"、备注 "晚到"，并放进候补
@@ -416,12 +474,12 @@
     }
 
     // 语言跟着消息走：看说明、附注、候补标题里有没有中文；都没有时再看名字
-    const describing = header.concat(trailer, waitLabel ? [waitLabel] : [], tag ? [tag] : []).join(' ');
+    const describing = header.concat(trailer, waitHeader ? [waitHeader] : [], waitLabel ? [waitLabel] : [], tag ? [tag] : []).join(' ');
     const lang = detectLang(describing.trim() ? describing : items.map((i) => i.name).join(' '));
 
     return {
       title: header[0] || '', header, trailer, items, withdrawals,
-      waitLabel, tag, lang,
+      waitLabel, waitHeader, tag, lang,
       // 名额：说明里写明的（"限 6 人"）优先；没写时，有空位的话以最大编号为准（"6." → 6 人）
       limit: parseLimit(header) || (slots.mainEmpty ? slots.mainMax : null),
       // 输出时要补回的空位数（只有原消息里有空位才补）
@@ -588,6 +646,7 @@
       // 标签、候补标题都沿用原消息的写法；原消息里没有时才按语言给默认值
       tag: latestOf('tag'),
       waitLabel: latestOf('waitLabel') || (lang === 'zh' ? '候补' : 'Waitlist'),
+      waitHeader: latestOf('waitHeader') || '',
       limit: versions.map((v) => v.limit).filter((n) => n > 0).pop() || null,
       // 原消息有空位（"6."）就在输出里补回到名额数；候补区原来有（哪怕是空的）就保留
       showSlots: versions[last].mainSlots > 0,
@@ -660,7 +719,8 @@
     if (wait.length || result.hasWaitSection) {
       out.push('');
       const zh = (result.lang || 'zh') === 'zh';
-      out.push((result.waitLabel || (zh ? '候补' : 'Waitlist')) + (zh ? '：' : ':'));
+      // 原消息里是句子形式的标题（"以下进入waiting list"）就照抄，否则用 "候补：" / "Waitlist:"
+      out.push(result.waitHeader || (result.waitLabel || (zh ? '候补' : 'Waitlist')) + (zh ? '：' : ':'));
       wait.forEach((e, i) => out.push(line(e, i)));
       for (let n = wait.length + 1; n <= (result.waitSlots || 0); n++) out.push(n + '.');
     }
