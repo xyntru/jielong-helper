@@ -1,0 +1,51 @@
+# 每次推送到 main、每个 pull request 都跑一遍测试。
+# main 一合并就会发布到线上页面（GitHub Pages），所以测试是上线前唯一的自动把关。
+# Runs the tests on every push to main and on every pull request.
+# Merging into main publishes the live page, so this is the only automated gate before release.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # 允许在 Actions 页面手动重跑 / allow a manual run from the Actions tab
+  workflow_dispatch:
+
+# 测试只需要读代码。来自 fork 的 PR 也用最小权限运行。
+# The tests only read the code; keep the token read-only, including for PRs from forks.
+permissions:
+  contents: read
+
+# 同一个分支有新提交时，取消还在跑的旧任务。
+# A newer commit on the same branch cancels the run it replaces.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      # 一个版本失败时，另一个版本照常跑完，方便看出问题是否只出在某个版本。
+      # Let the other version finish, to show whether a failure is version-specific.
+      fail-fast: false
+      matrix:
+        # 18 是 package.json 承诺的最低版本，24 是当前的长期支持版。
+        # 18 is the minimum promised in package.json; 24 is the current LTS.
+        node: [18, 24]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # 之后的步骤不需要推送权限，不把凭据留在工作目录里。
+          # No later step pushes, so don't leave the token in the checkout.
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ matrix.node }}
+
+      # 项目没有第三方依赖，不需要 npm install。
+      # The project has no dependencies, so there is no install step.
+      - run: npm test

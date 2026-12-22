@@ -1,5 +1,7 @@
 # jielong-helper 接龙助手
 
+[![Tests](https://github.com/xyntru/jielong-helper/actions/workflows/test.yml/badge.svg)](https://github.com/xyntru/jielong-helper/actions/workflows/test.yml)
+
 把微信群里乱掉的接龙粘贴进来，自动**合并、去重、重新编号**，再一键复制回群里。
 
 纯前端、无依赖、不联网：所有内容只在你的浏览器里处理，不上传、不保存。
@@ -65,6 +67,12 @@ git add . && git commit -m "…（v0.5.0）" && git push
 ## 部署
 
 GitHub Pages：Settings → Pages → Source 选 *Deploy from a branch*，Branch 选 `main` / `(root)`。
+
+## 参与贡献 / Contributing
+
+欢迎帮忙！不会写代码也可以：遇到整理出错的接龙，[开个 issue](https://github.com/xyntru/jielong-helper/issues/new/choose) 贴上来（**先隐去姓名、电话、邮箱**）。改代码请看 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+Help is welcome, coding or not. If a list comes out wrong, [open an issue](https://github.com/xyntru/jielong-helper/issues/new/choose) with the list (**remove names, phone numbers and emails first**). For code changes, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

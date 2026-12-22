@@ -1,0 +1,67 @@
+# 表单式 issue 模板：不会写代码的人也能按格子填，维护者拿到的信息足够写出一个会失败的测试。
+# An issue form, so non-coders can fill in boxes and the maintainer gets enough to write a failing test.
+name: 接龙整理出错 / A list came out wrong
+description: 有人被漏掉、重复、错放进候补，编号或空位不对，或者页面用不了 / Someone was dropped, duplicated or misplaced, numbering looked wrong, or the page didn't work
+title: "整理出错 / Wrong result: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ## ⚠️ Issue 是公开的 / Issues are public
+
+        贴之前请把**真实姓名换成 A、B、C**，并删掉**手机号、邮箱和转账信息**。编号、空格、候补写法、表情请保持原样——出错往往就出在这些格式上。
+
+        Before pasting, **replace real names with A, B, C** and remove **phone numbers, emails and payment details**. Keep the numbering, spaces, waitlist heading and emoji exactly as they were: the formatting is usually what triggers the problem.
+
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: 隐私确认 / Privacy check
+      options:
+        - label: 我已把真实姓名换掉，并删除了手机号、邮箱和转账信息 / I replaced real names and removed phone numbers, emails and payment details
+          required: true
+
+  - type: textarea
+    id: input
+    attributes:
+      label: 粘贴进去的接龙 / The list you pasted in
+      description: 粘贴了几条就贴几条，中间空一行隔开。页面用不了的话可以写"无"。 / Paste every version you used, separated by a blank line. Write "none" if the page itself didn't work.
+      # 以纯文本显示，保留编号和空格，避免被当成 Markdown 列表重新编号。
+      # Shown as plain text so numbering and spacing survive instead of being re-rendered as a Markdown list.
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果 / What you got
+      description: 整理后的结果，或者你看到的错误提示。 / The tidied result, or the error message you saw.
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 应该是什么样 / What you expected
+      description: 例如"B 应该在正式名单第 3 位，不应该在候补"。 / For example, "B should be number 3 on the main list, not on the waitlist".
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 页面版本 / Page version
+      description: 页面底部显示的版本号，例如 v0.5.6。 / The version shown at the bottom of the page, e.g. v0.5.6.
+    validations:
+      required: false
+
+  - type: input
+    id: browser
+    attributes:
+      label: 设备和浏览器 / Device and browser
+      description: 例如"iPhone 微信内置浏览器"或"Windows Chrome"。 / For example, "iPhone, WeChat in-app browser" or "Windows, Chrome".
+    validations:
+      required: false
