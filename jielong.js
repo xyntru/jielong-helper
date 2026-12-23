@@ -24,7 +24,7 @@
 
   // 版本号。发布新版本时用 `npm run bump <新版本>` 一次改齐所有位置
   // （这里、app.js、index.html 的 ?v=、package.json），测试会检查它们是否一致。
-  const VERSION = '0.5.6';
+  const VERSION = '0.5.7';
 
   // 编号后允许的分隔符。(?!\d) 用来排除日期、时间、小数，
   // 例如 "12.20"、"14:00"、"1.5小时" 不会被当成第 12 / 14 / 1 项。
@@ -443,7 +443,10 @@
             }
             if (entry) {
               const wait = section === 'wait' || tagged.found;
-              items.push({ num, raw: piece, wait, ...entry });
+              // tagged：候补标记是本人写在主名单编号里的（"13. 小林 waiting list"），不是在候补区。
+              // 要和候补区分开记：这个人的编号就是报名的先后，有人数上限时按这个顺序排（见 arrange），
+              // 否则后面没写标记的人会抢到他前面的名额。
+              items.push({ num, raw: piece, wait, tagged: section === 'main' && tagged.found, ...entry });
             }
           } else if (items.length) {
             // 拆分后不带编号的碎片，接到上一项的备注里，避免丢信息
@@ -593,7 +596,7 @@
         if (!e) {
           e = {
             key: k, name: it.name, note: it.note, firstSeen: seq++, lastSeen: vi, withdrawnAt: -1,
-            wait: it.wait, mainMin: Infinity, waitMin: Infinity,
+            wait: it.wait, tagged: it.tagged, mainMin: Infinity, waitMin: Infinity,
           };
           map.set(k, e);
         } else {
@@ -601,9 +604,11 @@
           e.name = it.name; // 名字写法以较新版本为准
           e.lastSeen = vi;
           e.wait = it.wait; // 在主名单还是候补，以较新版本为准（候补被递补后会出现在主名单里）
+          e.tagged = it.tagged;
         }
-        // 主名单和候补各自编号，排序时分开比较，避免候补的 "1." 插到主名单最前面
-        if (it.wait) e.waitMin = Math.min(e.waitMin, it.num);
+        // 主名单和候补区各自编号，排序时分开比较，避免候补区的 "1." 插到主名单最前面。
+        // 写了候补标记但编在主名单里的人（tagged）用的是主名单的编号。
+        if (it.wait && !it.tagged) e.waitMin = Math.min(e.waitMin, it.num);
         else e.mainMin = Math.min(e.mainMin, it.num);
       }
       for (const w of v.withdrawals) {
@@ -618,14 +623,24 @@
       if (e) e.withdrawnAt = Infinity;
     }
 
-    const rank = (e) => (e.wait ? e.waitMin : e.mainMin);
+    // entries 按报名的先后排：主名单编号里的人（包括自己写了候补标记的）→ 候补区的人。
+    // 为什么不直接按 wait 排：写了候补标记的人编在主名单里，编号就是他报名的位置，
+    // 排到后面会让比他晚报名的人占掉名额。谁最终在候补由 arrange 决定。
+    const inWaitSection = (e) => e.wait && !e.tagged;
+    const rank = (e) => (inWaitSection(e) ? e.waitMin : e.mainMin);
     const entries = Array.from(map.values())
-      .sort((a, b) => Number(a.wait) - Number(b.wait) || rank(a) - rank(b) || a.firstSeen - b.firstSeen)
+      .sort(
+        (a, b) =>
+          Number(inWaitSection(a)) - Number(inWaitSection(b)) || rank(a) - rank(b) || a.firstSeen - b.firstSeen
+      )
       .map((e) => {
         // 退出后又在更新的版本里重新报名，以报名为准
         const left = e.withdrawnAt >= e.lastSeen;
         const status = left ? 'left' : e.lastSeen === last ? 'ok' : 'missing';
-        return { name: e.name, note: e.note, status, include: status !== 'left', wait: Boolean(e.wait) };
+        return {
+          name: e.name, note: e.note, status, include: status !== 'left',
+          wait: Boolean(e.wait), tagged: Boolean(e.tagged),
+        };
       });
 
     const withHeader = versions.filter((v) => v.header.length);
@@ -671,18 +686,23 @@
    * - ordered：显示顺序（原主名单 → 原候补 → 手动添加的人），包含未勾选的人。
    * - 有上限时：按 ordered 的顺序取前 limit 个勾选的人进主名单，其余进候补。
    *   这样有人退出（取消勾选）时候补自动递补，手动加的人在满员时排到候补末尾。
-   * - 没有上限时：保持接龙里原来的分区。
+   *   自己在主名单编号里写了候补标记的人（tagged）留在原来的报名位置上：
+   *   名额够就进主名单，不够也排在比他晚报名的人前面。名额说了算，标记只是他当时的判断
+   *   （常见情况：组织者后来加了场地、提高了上限，标记没改）。
+   * - 没有上限时：保持接龙里原来的分区，写了候补标记的人进候补——没有名额可以对照，只能信标记。
    */
   function arrange(result) {
     const entries = result.entries || [];
     const isAdded = (e) => e.status === 'added';
     const active = (e) => e.include && String(e.name || '').trim();
+    const limit = Number(result.limit) > 0 ? Math.floor(Number(result.limit)) : 0;
+    // 排在主名单编号后面的人：候补区的人；没有上限时还包括写了候补标记的人
+    const behind = (e) => e.wait && !(limit && e.tagged);
     const ordered = [
-      ...entries.filter((e) => !e.wait && !isAdded(e)),
-      ...entries.filter((e) => e.wait && !isAdded(e)),
+      ...entries.filter((e) => !behind(e) && !isAdded(e)),
+      ...entries.filter((e) => behind(e) && !isAdded(e)),
       ...entries.filter(isAdded),
     ];
-    const limit = Number(result.limit) > 0 ? Math.floor(Number(result.limit)) : 0;
     const chosen = ordered.filter(active);
     // 每一行就是一个人、占一个名额（"小红+1" 也是单独一行、单独一人）
     let main;

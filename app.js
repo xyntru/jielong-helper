@@ -89,6 +89,7 @@
       badgeLeft: '已退出（默认不保留）',
       badgeAdded: '手动添加',
       badgePromoted: '由候补递补',
+      badgeTaggedIn: '自己写了候补，但在名额内',
       badgeAddedFull: '已满，排入候补',
       badgeOverflow: '超出名额，排入候补',
       sep: '；',
@@ -161,6 +162,7 @@
       badgeLeft: 'Dropped out (left out by default)',
       badgeAdded: 'Added by hand',
       badgePromoted: 'Moved up from waitlist',
+      badgeTaggedIn: 'Marked waitlist, but has a spot',
       badgeAddedFull: 'Full, added to waitlist',
       badgeOverflow: 'Over the limit, moved to waitlist',
       sep: '; ',
@@ -249,7 +251,7 @@
   };
 
   // 本文件的版本。与 jielong.js 的 VERSION、index.html 里的版本必须一致（npm run bump 会一起改）。
-  const APP_VERSION = '0.5.6';
+  const APP_VERSION = '0.5.7';
 
   /**
    * 三处版本：页面（index.html 写死）、app.js、jielong.js。
@@ -622,7 +624,9 @@
     const parts = [];
     if (BADGE_KEY[e.status]) parts.push(t(BADGE_KEY[e.status]));
     if (e.include) {
-      if (e.wait && inMain) parts.push(t('badgePromoted'));
+      // 自己写了候补标记、按报名顺序却在名额内的人：说明原因，免得组织者以为是工具弄错了
+      if (e.tagged && inMain) parts.push(t('badgeTaggedIn'));
+      else if (e.wait && inMain) parts.push(t('badgePromoted'));
       else if (inWait && e.status === 'added') parts.push(t('badgeAddedFull'));
       else if (inWait && !e.wait) parts.push(t('badgeOverflow'));
     }
@@ -635,6 +639,19 @@
    */
   function refreshNumbers(g, gi) {
     const arranged = J.arrange(g);
+    // 上限从无到有（或清空）时，写了候补标记的人的显示位置会变，把行挪到新位置。
+    // 只在顺序真的变了才挪：平时不动 DOM，避免打断正在输入的焦点（改上限时焦点在上限框里，不受影响）。
+    const list = document.getElementById('g' + gi + '-entries');
+    if (list) {
+      const want = arranged.ordered.map((e) => e.id);
+      const have = Array.from(list.children, (li) => li.id);
+      if (want.join() !== have.join()) {
+        arranged.ordered.forEach((e) => {
+          const li = document.getElementById(e.id);
+          if (li) list.append(li);
+        });
+      }
+    }
     const mainPos = new Map(arranged.main.map((e, i) => [e, i + 1]));
     const waitPos = new Map(arranged.wait.map((e, i) => [e, i + 1]));
     for (const e of g.entries) {

@@ -652,6 +652,43 @@ test('带候补标记的人进候补，不占主名单', () => {
   assert.match(J.formatJielong(g), /候补：\n1\. 小林\n2\. 阿萍$/);
 });
 
+test('有上限时，写了候补标记的人按报名顺序排：名额内的进主名单，后面没写标记的人进候补', () => {
+  // 上限 4 人：第 3、4 位自己写了 waiting list，第 5、6 位没写。
+  // 先来后到：第 3、4 位在名额内，第 5、6 位才是候补。
+  const r = J.process(
+    '#接龙\n周四上午\n两块场地上限4人。\n\n1. Amy\n2. Ben\n3. Cara Lin waiting list\n4. Dana Z(waiting list)\n5. Eli\n6. Finn C'
+  );
+  const g = r.groups[0];
+  assert.equal(g.limit, 4);
+  assert.deepEqual(mainNames(g), ['Amy', 'Ben', 'Cara Lin', 'Dana Z']);
+  assert.deepEqual(waitNames(g), ['Eli', 'Finn C']);
+  assert.match(J.formatJielong(g), /3\. Cara Lin\n4\. Dana Z\n\n候补：\n1\. Eli\n2\. Finn C$/);
+});
+
+test('有上限时，名额外写了候补标记的人仍排在后来没写标记的人前面', () => {
+  const r = J.process('#接龙\n活动 限2人\n1. A\n2. B\n3. 候补C\n4. D');
+  const g = r.groups[0];
+  assert.deepEqual(mainNames(g), ['A', 'B']);
+  assert.deepEqual(waitNames(g), ['C', 'D']);
+});
+
+test('有上限时，候补区的人排在主名单编号里所有人（含写了候补标记的）后面', () => {
+  const r = J.process('#接龙\n活动 限3人\n1. A\n2. B(候补)\n3. C\n4. D\n候补：\n1. E');
+  const g = r.groups[0];
+  assert.deepEqual(mainNames(g), ['A', 'B', 'C']);
+  assert.deepEqual(waitNames(g), ['D', 'E']);
+});
+
+test('去掉上限后，写了候补标记的人回到候补', () => {
+  const r = J.process('#接龙\n活动 限3人\n1. A\n2. B(候补)\n3. C');
+  const g = r.groups[0];
+  assert.deepEqual(mainNames(g), ['A', 'B', 'C']);
+  g.limit = null; // 页面上把上限清空
+  assert.deepEqual(mainNames(g), ['A', 'C']);
+  assert.deepEqual(waitNames(g), ['B']);
+  assert.deepEqual(J.arrange(g).ordered.map((e) => e.name), ['A', 'C', 'B']);
+});
+
 test('同一个人前一版写 "候补小林"、后一版写 "小林"，视为同一人', () => {
   const r = J.process('#接龙\n活动\n1. 阿明\n2. 候补小林\n---\n#接龙\n活动\n1. 阿明\n2. 小林');
   const g = r.groups[0];

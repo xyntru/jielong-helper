@@ -29,7 +29,7 @@
 | 用 `---` 隔开的候补 | `---` 下面没有标题、直接是编号名单的，算作上面那场活动的候补（名字大多和上面重复的除外，那是同一名单的另一个版本） |
 | 满员后的递补 | 从说明里读出人数上限（"限 12 人"、"Max 12"、"12 players max"），也可手动填写；有人退出时候补按顺序递补，满员后新加的人排到候补末尾 |
 | 帮朋友报名 `+1` | "小红+1" 是小红帮不在群里的朋友报的名，算一个独立的人、占一个名额，不会和"小红"去重；每行都算一个人 |
-| 名字里写了"候补" | "候补小林"、"小林(候补)"、"Kevin [waitlist]" 会去掉标记、只留名字，并放进候补 |
+| 名字里写了"候补" | "候补小林"、"小林(候补)"、"Kevin [waitlist]" 会去掉标记、只留名字，并放进候补。有人数上限时按报名顺序排：名额内的仍进主名单，后面没写标记的人才是候补 |
 | 中英文接龙 | 两种语言的关键词都认（`#接龙` / `#Group Note`、退出 / out、候补 / Waitlist…）；复制出去的文字跟随原消息的语言 |
 
 页面本身也有中文 / English 两种界面，右上角切换，默认中文。
@@ -103,7 +103,7 @@ Front-end only, no dependencies, no network calls: everything is processed in yo
 | A waitlist separated by `---` | A numbered list under `---` with no title is the waitlist for the event above it (unless most names repeat the list above, which makes it another version of the same list) |
 | Filling spots from the waitlist | The limit is read from the description ("限 12 人", "Max 12", "12 players max") or entered by hand. When someone drops out, the waitlist moves up in order; once full, new sign-ups go to the end of the waitlist |
 | Signing up a friend with `+1` | "小红+1" is a friend 小红 signed up who isn't in the group. It counts as a separate person taking one spot and is not merged with "小红". Every line counts as one person |
-| "Waitlist" written in the name | "候补小林", "小林(候补)" and "Kevin [waitlist]" lose the tag, keep the name, and go on the waitlist |
+| "Waitlist" written in the name | "候补小林", "小林(候补)" and "Kevin [waitlist]" lose the tag, keep the name, and go on the waitlist. With a limit, sign-up order decides: a tagged person inside the limit stays on the main list, and later sign-ups without the tag are the ones waitlisted |
 | Chinese and English lists | Keywords in both languages are recognized (`#接龙` / `#Group Note`, 退出 / out, 候补 / Waitlist…). The copied text follows the language of the original message |
 
 The page itself has a 中文 / English interface. Switch at the top right; Chinese is the default.
